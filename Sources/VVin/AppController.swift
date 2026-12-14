@@ -46,8 +46,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (.nothing, NSMenuItem(title: "Do Nothing", action: #selector(chooseMode), keyEquivalent: "")),
     ]
     private let keepPlayingItem = NSMenuItem(title: "Keep Playing", action: nil, keyEquivalent: "")
-    // Shows the F5 shortcut in the menu so the key can be discovered; clicking it works like a tap of the key.
-    private let dictateItem = NSMenuItem(title: "Start Dictation", action: #selector(dictateFromMenu), keyEquivalent: String(Character(UnicodeScalar(NSF5FunctionKey)!)))
     private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: #selector(cancelFromMenu), keyEquivalent: "\u{1b}")
     private let rightItem = NSMenuItem(title: "Last Dictation Felt Right…", action: #selector(feedbackRight), keyEquivalent: "")
     private let wrongItem = NSMenuItem(title: "Last Dictation Felt Wrong…", action: #selector(feedbackWrong), keyEquivalent: "")
@@ -231,10 +229,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         pasteLastItem.keyEquivalentModifierMask = [.command, .shift]
         cancelItem.keyEquivalentModifierMask = [.command]
-        dictateItem.keyEquivalentModifierMask = []
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (dictateItem, "mic"), (cancelItem, "xmark"),
+            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
             (rightItem, "hand.thumbsup"), (wrongItem, "hand.thumbsdown"), (generalItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
@@ -248,7 +245,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
-            dictateItem, cancelItem, pasteLastItem, .separator(),
+            cancelItem, pasteLastItem, .separator(),
             .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, keepPlayingItem, .separator(),
             .sectionHeader(title: "Feedback"), rightItem, wrongItem, generalItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
@@ -267,14 +264,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepPlayingItem.isEnabled = quieter.mode != .nothing
         keepPlayingItem.submenu = keepPlayingMenu()
         cancelItem.isEnabled = state != .idle
-        dictateItem.title = state == .recording ? "Stop Dictation" : "Start Dictation"
-        dictateItem.isEnabled = state != .transcribing
         rightItem.isEnabled = lastDictation != nil
         wrongItem.isEnabled = lastDictation != nil
 
         let status = if let attention { attention } else {
             switch state {
-            case .idle: modelReady ? "Ready · press the mic key" : "Loading model…"
+            case .idle: modelReady ? "Ready · press the mic key (F5)" : "Loading model…"
             case .recording: "Listening…"
             case .transcribing: "Transcribing…"
             }
@@ -361,11 +356,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func dismissIssue() {
         issue = nil
-    }
-
-    @objc private func dictateFromMenu() {
-        dictationKey(isDown: true)
-        dictationKey(isDown: false)
     }
 
     @objc private func cancelFromMenu() {
