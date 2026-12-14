@@ -28,7 +28,7 @@ enum Feedback {
         }
     }
 
-    static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Claude/VVin/Feedback")
+    static let folder = Paths.support.appendingPathComponent("Feedback")
 
     static func ask(_ kind: Kind, about dictation: Dictation?, from anchor: NSView) {
         let quote: String? = switch dictation?.result.text {

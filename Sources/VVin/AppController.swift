@@ -15,6 +15,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastDictation: Dictation?
     private var issue: String? { didSet { updateIcon() } }
     private var modelReady = false
+    // Set when a quit arrives mid-dictation; the quit goes ahead once the text is pasted.
+    private var quitWaiting = false
     // Bumped by every cancel, so a transcription finishing after ⌘Esc knows not to paste.
     private var dictationID = 0
 
@@ -37,6 +39,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let accessibilityItem = NSMenuItem(title: "Allow Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
     private let microphoneItem = NSMenuItem(title: "Allow Microphone Access…", action: #selector(openMicrophoneSettings), keyEquivalent: "")
     private let dismissItem = NSMenuItem(title: "Dismiss Warning", action: #selector(dismissIssue), keyEquivalent: "")
+    private let historyItem = NSMenuItem(title: "History…", action: #selector(showHistory), keyEquivalent: "")
     private let pasteLastItem = NSMenuItem(title: "Paste Last Dictation", action: #selector(pasteLastFromMenu), keyEquivalent: "v")
     private let muteItem = NSMenuItem(title: "Mute Audio While Recording", action: #selector(toggleMute), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
@@ -72,9 +75,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeys.onEscape = { [unowned self] in cancel() }
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
         startHotkeysOnceTrusted()
+        History.pruneRecordings()
 
         let memoryCheck = Timer(timeInterval: 60, repeats: true) { [unowned self] _ in
             let memory = memoryFootprintMB()
+            if Calendar.current.component(.minute, from: Date()) == 0 { History.pruneRecordings() }
             if memory > Self.memoryWarningMB { raise(String(format: "Using %.1f GB of memory", memory / 1024)) }
         }
         RunLoop.main.add(memoryCheck, forMode: .common)
@@ -88,8 +93,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Feedback.save(.issue, note: message + String(format: " (memory %.0f MB)", memoryFootprintMB()), dictation: lastDictation)
     }
 
+    // A quit (from the menu, a rebuild or logout) never throws away a dictation: it waits until the text is pasted.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard state != .idle else { return .terminateNow }
+        quitWaiting = true
+        return .terminateLater
+    }
+
+    private func quitIfWaiting() {
+        guard quitWaiting, state == .idle else { return }
+        quitWaiting = false
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        if state == .recording { _ = cancel() }
         MicKey.restore()
         transcriptionQueue.sync { transcriber.close() }
     }
@@ -164,9 +181,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation
                 guard id == dictationID else { return }
+                History.add(dictation) { HistoryWindow.reloadIfOpen() }
                 overlay.hide()
                 state = .idle
                 if !result.text.isEmpty { paste(result.text + " ", into: targetApp) }
+                // After the paste and its clipboard restore have had time to run.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [unowned self] in quitIfWaiting() }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
                 if dictation.transcriptionSeconds > Self.slowTranscriptionSeconds {
                     raise(String(format: "Transcribing took %.1f s", dictation.transcriptionSeconds))
@@ -199,6 +219,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         overlay.hide()
         state = .idle
+        quitIfWaiting()
         return true
     }
 
@@ -218,7 +239,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pasteLastItem.keyEquivalentModifierMask = [.command, .shift]
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (pasteLastItem, "doc.on.clipboard"), (muteItem, "speaker.slash"), (loginItem, "power"),
+            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (muteItem, "speaker.slash"), (loginItem, "power"),
             (rightItem, "hand.thumbsup"), (wrongItem, "hand.thumbsdown"), (generalItem, "text.bubble"),
         ]
         for (item, symbol) in symbols {
@@ -229,7 +250,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = header
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
-            pasteLastItem, .separator(),
+            pasteLastItem, historyItem, .separator(),
             muteItem, loginItem, .separator(),
             .sectionHeader(title: "Feedback"), rightItem, wrongItem, generalItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
@@ -287,6 +308,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openMicrophoneSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+    }
+
+    @objc private func showHistory() {
+        HistoryWindow.show()
     }
 
     @objc private func pasteLastFromMenu() {

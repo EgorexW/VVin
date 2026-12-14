@@ -1,7 +1,9 @@
 import AppKit
 
+// Everything VVin keeps lives in its Application Support folder, like any Mac app's data.
 enum Paths {
-    private static let models = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Claude/VVin/Models")
+    static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("VVin")
+    private static let models = support.appendingPathComponent("Models")
     static let model = models.appendingPathComponent("ggml-large-v3-turbo-q5_0.bin").path
     static let vadModel = models.appendingPathComponent("ggml-silero-v5.1.2.bin").path
     static let modelName = "Whisper Large v3 Turbo"
