@@ -1,0 +1,9 @@
+.build/
+VVin.app/
+Models/
+Feedback/
+Vendor/whisper.xcframework/*/dSYMs/
+.DS_Store
+.idea/
+.vscode/
+.swiftpm/

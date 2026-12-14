@@ -1,0 +1,61 @@
+import AVFoundation
+
+let whisperFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+
+final class Recorder {
+    var onLevel: ((Float) -> Void)?
+
+    private let engine = AVAudioEngine()
+    private let lock = NSLock()
+    private var samples: [Float] = []
+
+    func start() throws {
+        lock.withLock { samples.removeAll(keepingCapacity: true) }
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        let converter = AVAudioConverter(from: inputFormat, to: whisperFormat)!
+        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [unowned self] buffer, _ in
+            let chunk = convert(buffer, with: converter)
+            lock.withLock { samples.append(contentsOf: chunk) }
+            let rms = sqrt(chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1)))
+            DispatchQueue.main.async { self.onLevel?(rms) }
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            // A tap left installed makes the next installTap abort the app.
+            input.removeTap(onBus: 0)
+            throw error
+        }
+    }
+
+    func stop() -> [Float] {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        return lock.withLock { samples }
+    }
+}
+
+func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> [Float] {
+    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * whisperFormat.sampleRate / buffer.format.sampleRate) + 64
+    let output = AVAudioPCMBuffer(pcmFormat: whisperFormat, frameCapacity: capacity)!
+    var consumed = false
+    converter.convert(to: output, error: nil) { _, status in
+        if consumed {
+            status.pointee = .noDataNow
+            return nil
+        }
+        consumed = true
+        status.pointee = .haveData
+        return buffer
+    }
+    return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
+}
+
+func loadSamples(from url: URL) throws -> [Float] {
+    let file = try AVAudioFile(forReading: url)
+    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: buffer)
+    return convert(buffer, with: AVAudioConverter(from: file.processingFormat, to: whisperFormat)!)
+}

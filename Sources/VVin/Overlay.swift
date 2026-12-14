@@ -1,0 +1,133 @@
+import AppKit
+
+// The small pill at the bottom of the screen: a mirrored live waveform while listening, a sweeping highlight while transcribing.
+final class Overlay {
+    private let panel: NSPanel
+    private var isShown = false
+    private let pill = PillView(frame: NSRect(x: 0, y: 0, width: 88, height: 30))
+
+    init() {
+        panel = NSPanel(contentRect: pill.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .statusBar
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        // The system's own HUD material, as used by the volume and brightness overlays.
+        let material = NSVisualEffectView(frame: pill.frame)
+        material.material = .hudWindow
+        material.state = .active
+        material.wantsLayer = true
+        material.layer!.cornerRadius = pill.frame.height / 2
+        material.layer!.masksToBounds = true
+        material.addSubview(pill)
+        panel.contentView = material
+    }
+
+    func show(_ mode: PillView.Mode) {
+        pill.mode = mode
+        guard !isShown else { return }
+        isShown = true
+        if !panel.isVisible {
+            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
+            let area = screen.visibleFrame
+            panel.setFrameOrigin(NSPoint(x: area.midX - pill.frame.width / 2, y: area.minY + 24))
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+        }
+        fade(to: 1, duration: 0.12)
+    }
+
+    func hide() {
+        isShown = false
+        fade(to: 0, duration: 0.2) { [self] in
+            // A show that started during the fade-out wins.
+            guard !isShown else { return }
+            pill.mode = .hidden
+            panel.orderOut(nil)
+        }
+    }
+
+    private func fade(to alpha: CGFloat, duration: TimeInterval, then: (() -> Void)? = nil) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            panel.animator().alphaValue = alpha
+        }, completionHandler: then)
+    }
+
+    func push(level rms: Float) {
+        pill.push(level: rms)
+    }
+}
+
+final class PillView: NSView {
+    enum Mode { case hidden, listening, working }
+
+    var mode = Mode.hidden {
+        didSet {
+            history = Array(repeating: 0, count: history.count)
+            timer?.invalidate()
+            timer = nil
+            if mode != .hidden {
+                modeStarted = Date().timeIntervalSinceReferenceDate
+                // Common modes, so the animation keeps running while a feedback box is open.
+                let timer = Timer(timeInterval: 1 / 60, repeats: true) { [unowned self] _ in tick() }
+                RunLoop.main.add(timer, forMode: .common)
+                self.timer = timer
+            }
+            needsDisplay = true
+        }
+    }
+
+    private static let barCount = 13
+
+    // Newest level sits at the centre and older ones ripple outwards, so the history only needs half the bars.
+    private var history = [CGFloat](repeating: 0, count: barCount / 2 + 1)
+    private var shown = [CGFloat](repeating: 0, count: barCount)
+    private var modeStarted: TimeInterval = 0
+    private var timer: Timer?
+
+    func push(level rms: Float) {
+        let decibels = 20 * log10(max(rms, 1e-6))
+        history.removeLast()
+        history.insert(CGFloat(min(max((decibels + 55) / 40, 0), 1)), at: 0)
+    }
+
+    private func tick() {
+        let centre = Self.barCount / 2
+        let time = Date().timeIntervalSinceReferenceDate - modeStarted
+        for index in 0..<Self.barCount {
+            let distance = abs(index - centre)
+            let target: CGFloat
+            switch mode {
+            case .listening:
+                target = history[distance] * (1 - CGFloat(distance) * 0.07)
+            case .working where NSWorkspace.shared.accessibilityDisplayShouldReduceMotion:
+                target = 0.25
+            case .working:
+                // A soft highlight sweeping back and forth across resting bars.
+                let sweep = (sin(time * 3.2) * 0.5 + 0.5) * Double(Self.barCount - 1)
+                target = CGFloat(0.12 + 0.45 * exp(-pow(Double(index) - sweep, 2) / 3.5))
+            case .hidden:
+                target = 0
+            }
+            shown[index] += (target - shown[index]) * (target > shown[index] ? 0.45 : 0.18)
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard mode != .hidden else { return }
+        let width: CGFloat = 2.5, gap: CGFloat = 2.5
+        let total = CGFloat(Self.barCount) * width + CGFloat(Self.barCount - 1) * gap
+        let bars = NSBezierPath()
+        for (index, value) in shown.enumerated() {
+            let height = 3 + value * (bounds.height - 11)
+            let bar = NSRect(x: bounds.midX - total / 2 + CGFloat(index) * (width + gap), y: bounds.midY - height / 2, width: width, height: height)
+            bars.append(NSBezierPath(roundedRect: bar, xRadius: width / 2, yRadius: width / 2))
+        }
+        Style.violet.withAlphaComponent(mode == .working ? 0.75 : 1).setFill()
+        bars.fill()
+    }
+}
