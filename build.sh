@@ -21,13 +21,14 @@ if pkill -x VVin; then
     while pgrep -x VVin >/dev/null; do sleep 0.1; done
 fi
 
+# -f because vendored files can be read-only, which made a plain cp stop the build after VVin had quit.
 # Updated in place rather than deleted and recreated: a recreated bundle leaves Spotlight with a stale duplicate.
 app=VVin.app
 mkdir -p $app/Contents/MacOS $app/Contents/Frameworks $app/Contents/Resources
-cp Info.plist $app/Contents/
-cp $work/AppIcon.icns $bridge/run.pl $app/Contents/Resources/
-cp $work/libMediaRemoteAdapter.dylib $app/Contents/Frameworks/
-cp .build/release/VVin $app/Contents/MacOS/
+cp -f Info.plist $app/Contents/
+cp -f $work/AppIcon.icns $bridge/run.pl $app/Contents/Resources/
+cp -f $work/libMediaRemoteAdapter.dylib $app/Contents/Frameworks/
+cp -f .build/release/VVin $app/Contents/MacOS/
 rsync -a --delete Vendor/whisper.xcframework/macos-arm64_x86_64/whisper.framework $app/Contents/Frameworks/
 codesign --force --deep --sign - $app
 rm -rf $work

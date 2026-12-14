@@ -14,8 +14,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastDictation: Dictation?
     private var issue: String? { didSet { updateIcon() } }
     private var modelReady = false
-    // Set when a quit arrives mid-dictation; the quit goes ahead once the text is pasted.
-    private var quitWaiting = false
     // Bumped by every cancel, so a transcription finishing after ⌘Esc knows not to paste.
     private var dictationID = 0
 
@@ -90,19 +88,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard issue == nil else { return }
         issue = message
         Feedback.save(.issue, note: message + String(format: " (memory %.0f MB)", memoryFootprintMB()), dictation: lastDictation)
-    }
-
-    // A quit (from the menu, a rebuild or logout) never throws away a dictation: it waits until the text is pasted.
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard state != .idle else { return .terminateNow }
-        quitWaiting = true
-        return .terminateLater
-    }
-
-    private func quitIfWaiting() {
-        guard quitWaiting, state == .idle else { return }
-        quitWaiting = false
-        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -184,8 +169,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlay.hide()
                 state = .idle
                 if !result.text.isEmpty { Paster.paste(result.text + " ") }
-                // After the paste and its clipboard restore have had time to run.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [unowned self] in quitIfWaiting() }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
                 if dictation.transcriptionSeconds > Self.slowTranscriptionSeconds {
                     raise(String(format: "Transcribing took %.1f s", dictation.transcriptionSeconds))
@@ -208,7 +191,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         overlay.hide()
         state = .idle
-        quitIfWaiting()
         return true
     }
 
