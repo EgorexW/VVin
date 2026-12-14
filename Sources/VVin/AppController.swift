@@ -10,7 +10,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var state = State.idle { didSet { updateIcon() } }
     private var pressStartedAt: Date?
     private var recordingStartedAt = Date()
-    private var recordingTargetApp: NSRunningApplication?
+    private var recordingTargetApp: String?
     private var lastDictation: Dictation?
     private var issue: String? { didSet { updateIcon() } }
     private var modelReady = false
@@ -46,7 +46,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (.nothing, NSMenuItem(title: "Do Nothing", action: #selector(chooseMode), keyEquivalent: "")),
     ]
     private let keepPlayingItem = NSMenuItem(title: "Keep Playing", action: nil, keyEquivalent: "")
-    private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
+    private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: #selector(cancelFromMenu), keyEquivalent: "\u{1b}")
     private let rightItem = NSMenuItem(title: "Last Dictation Felt Right…", action: #selector(feedbackRight), keyEquivalent: "")
     private let wrongItem = NSMenuItem(title: "Last Dictation Felt Wrong…", action: #selector(feedbackWrong), keyEquivalent: "")
     private let generalItem = NSMenuItem(title: "General Feedback…", action: #selector(feedbackGeneral), keyEquivalent: "")
@@ -67,6 +67,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { self.modelReady = true }
         }
         buildStatusItem()
+        openAtLogin()
         MicKey.remapToF5()
         AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.updateIcon() } }
 
@@ -157,7 +158,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         recordingStartedAt = Date()
-        recordingTargetApp = NSWorkspace.shared.frontmostApplication
+        recordingTargetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         state = .recording
         overlay.show(.listening)
     }
@@ -176,7 +177,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let result = transcriber.transcribe(samples)
             let dictation = Dictation(
                 samples: samples, result: result, recordedAt: recordedAt, transcriptionSeconds: Date().timeIntervalSince(started),
-                heldKey: heldKey, targetApp: targetApp?.localizedName, whileDictating: whileDictating
+                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating
             )
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation
@@ -184,7 +185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 History.add(dictation) { HistoryWindow.reloadIfOpen() }
                 overlay.hide()
                 state = .idle
-                if !result.text.isEmpty { paste(result.text + " ", into: targetApp) }
+                if !result.text.isEmpty { Paster.paste(result.text + " ") }
                 // After the paste and its clipboard restore have had time to run.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [unowned self] in quitIfWaiting() }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
@@ -193,16 +194,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
-    }
-
-    // The text goes where the dictation started, even if another app came to the front while it was transcribing.
-    private func paste(_ text: String, into app: NSRunningApplication?) {
-        guard let app, !app.isTerminated, app != NSWorkspace.shared.frontmostApplication else {
-            Paster.paste(text)
-            return
-        }
-        app.activate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Paster.paste(text) }
     }
 
     // ⌘Esc drops the dictation: while recording it stops listening, while transcribing it skips the paste.
@@ -237,9 +228,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         pasteLastItem.keyEquivalentModifierMask = [.command, .shift]
+        cancelItem.keyEquivalentModifierMask = [.command]
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (loginItem, "power"),
+            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
             (rightItem, "hand.thumbsup"), (wrongItem, "hand.thumbsdown"), (generalItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
@@ -253,9 +245,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
-            pasteLastItem, .separator(),
+            cancelItem, pasteLastItem, .separator(),
             .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, keepPlayingItem, .separator(),
-            loginItem, .separator(),
             .sectionHeader(title: "Feedback"), rightItem, wrongItem, generalItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ] { menu.addItem(item) }
@@ -272,7 +263,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
         keepPlayingItem.isEnabled = quieter.mode != .nothing
         keepPlayingItem.submenu = keepPlayingMenu()
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        cancelItem.isEnabled = state != .idle
         rightItem.isEnabled = lastDictation != nil
         wrongItem.isEnabled = lastDictation != nil
 
@@ -367,15 +358,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         issue = nil
     }
 
-    @objc private func toggleLogin() {
+    @objc private func cancelFromMenu() {
+        _ = cancel()
+    }
+
+    // Always on; there is no setting for it.
+    private func openAtLogin() {
+        guard SMAppService.mainApp.status != .enabled else { return }
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
+            try SMAppService.mainApp.register()
         } catch {
-            NSLog("VVin: open at login change failed: \(error)")
+            NSLog("VVin: open at login failed: \(error)")
         }
     }
 }
