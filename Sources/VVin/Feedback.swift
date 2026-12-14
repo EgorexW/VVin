@@ -8,7 +8,7 @@ struct Dictation {
     let transcriptionSeconds: Double
     let heldKey: Bool
     let targetApp: String?
-    let muteWhileRecording: Bool
+    let whileDictating: String
 }
 
 // Each saved feedback is a folder with a JSON file and, when there was a dictation, its audio,
@@ -59,7 +59,7 @@ enum Feedback {
         let transcriptionSeconds: Double
         let recordingMode: String
         let targetApp: String?
-        let muteWhileRecording: Bool
+        let whileDictating: String
         let model: String
     }
 
@@ -82,7 +82,7 @@ enum Feedback {
                 transcriptionSeconds: $0.transcriptionSeconds,
                 recordingMode: $0.heldKey ? "hold" : "tap",
                 targetApp: $0.targetApp,
-                muteWhileRecording: $0.muteWhileRecording,
+                whileDictating: $0.whileDictating,
                 model: (Paths.model as NSString).lastPathComponent
             )
         })

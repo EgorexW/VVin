@@ -10,6 +10,10 @@ swiftc -o $work/make-icon Sources/VVin/Style.swift Tools/make-icon/main.swift
 $work/make-icon $work/AppIcon.iconset
 iconutil -c icns -o $work/AppIcon.icns $work/AppIcon.iconset
 
+# Loaded by /usr/bin/perl, not by VVin, so it's a standalone library rather than a Swift package dependency.
+bridge=Vendor/mediaremote-adapter
+clang -dynamiclib -fobjc-arc -O2 -framework Foundation -framework AppKit -I $bridge/CIMediaRemote/include $bridge/CIMediaRemote/*.m -o $work/libMediaRemoteAdapter.dylib
+
 # Overwriting the files of a running app breaks its code signature and its keyboard tap, so quit it first and reopen it after.
 was_running=false
 if pkill -x VVin; then
@@ -21,7 +25,8 @@ fi
 app=VVin.app
 mkdir -p $app/Contents/MacOS $app/Contents/Frameworks $app/Contents/Resources
 cp Info.plist $app/Contents/
-cp $work/AppIcon.icns $app/Contents/Resources/
+cp $work/AppIcon.icns $bridge/run.pl $app/Contents/Resources/
+cp $work/libMediaRemoteAdapter.dylib $app/Contents/Frameworks/
 cp .build/release/VVin $app/Contents/MacOS/
 rsync -a --delete Vendor/whisper.xcframework/macos-arm64_x86_64/whisper.framework $app/Contents/Frameworks/
 codesign --force --deep --sign - $app

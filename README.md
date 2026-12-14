@@ -27,18 +27,19 @@ VVin keeps the text of every dictation for good, and its recording for 30 days, 
 
 Click the waveform icon in the menu bar to see what VVin is doing, paste your last dictation, and change settings:
 
-8. **Mute Audio While Recording**: silences music and videos while you speak, then turns them back on. If your Mac was already muted, it stays muted.
-9. **Open at Login**: starts VVin when you log in.
-10. **Feedback**: tell VVin a dictation felt right or wrong, or leave a general note. Your note is saved together with that dictation, so problems can be looked into later.
+8. **While Dictating**: what happens to music and videos while you speak. **Pause Media** pauses whatever is playing and resumes it afterwards, **Mute Sound** silences the Mac and unmutes it afterwards, **Do Nothing** leaves everything alone. VVin only steps in when something is actually playing, and a Mac you muted yourself stays muted.
+9. **Keep Playing**: apps that are never paused or muted for, such as Brain.fm. Every app VVin has seen playing shows up here to tick.
+10. **Open at Login**: starts VVin when you log in.
+11. **Feedback**: tell VVin a dictation felt right or wrong, or leave a general note. Your note is saved together with that dictation, so problems can be looked into later.
 
 If something needs your attention, such as a missing permission, the icon gets a small dot and the menu tells you what to do.
 
 ## Privacy
 
-11. Speech is turned into text on your Mac. VVin never connects to the internet.
-12. VVin only listens while you're dictating.
-13. History, recordings and feedback stay on your Mac, in `~/Library/Application Support/VVin`.
-14. Your clipboard is put back the way it was after each dictation, and clipboard history apps are told to skip the dictated text.
+12. Speech is turned into text on your Mac. VVin never connects to the internet.
+13. VVin only listens while you're dictating.
+14. History, recordings and feedback stay on your Mac, in `~/Library/Application Support/VVin`.
+15. Your clipboard is put back the way it was after each dictation, and clipboard history apps are told to skip the dictated text.
 
 ## Getting started
 
