@@ -1,30 +1,33 @@
 import AppKit
 
 // The feedback box drops down from the menu bar icon, like the system's own menu bar popovers.
+// With a last dictation it asks how that one felt; without one it's just a note.
 final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
     private static var current: FeedbackPopover?
+    private static let kinds: [Feedback.Kind] = [.right, .wrong, .general]
 
     private let popover = NSPopover()
+    private let verdict = NSSegmentedControl(labels: ["Felt Right", "Felt Wrong", "Something Else"], trackingMode: .selectOne, target: nil, action: nil)
     private let note = NSTextField()
     private let save = NSButton(title: "Save", target: nil, action: nil)
-    private let requiresNote: Bool
-    private let onSave: (String) -> Void
+    private let hasDictation: Bool
+    private let onSave: (Feedback.Kind, String) -> Void
 
-    static func show(from anchor: NSView, title: String, quote: String?, placeholder: String, requiresNote: Bool, onSave: @escaping (String) -> Void) {
+    static func show(from anchor: NSView, quote: String?, onSave: @escaping (Feedback.Kind, String) -> Void) {
         current?.popover.close()
-        let box = FeedbackPopover(title: title, quote: quote, placeholder: placeholder, requiresNote: requiresNote, onSave: onSave)
+        let box = FeedbackPopover(quote: quote, onSave: onSave)
         current = box
         NSApp.activate(ignoringOtherApps: true)
         box.popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         box.popover.contentViewController!.view.window?.makeFirstResponder(box.note)
     }
 
-    private init(title: String, quote: String?, placeholder: String, requiresNote: Bool, onSave: @escaping (String) -> Void) {
+    private init(quote: String?, onSave: @escaping (Feedback.Kind, String) -> Void) {
         self.onSave = onSave
-        self.requiresNote = requiresNote
+        hasDictation = quote != nil
         super.init()
 
-        let heading = NSTextField(labelWithString: title)
+        let heading = NSTextField(labelWithString: hasDictation ? "How did the last dictation feel?" : "Feedback")
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
 
         var rows: [NSView] = [heading]
@@ -35,13 +38,18 @@ final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
             label.preferredMaxLayoutWidth = 288
             label.cell?.truncatesLastVisibleLine = true
             rows.append(label)
+            verdict.target = self
+            verdict.action = #selector(updateSave)
+            verdict.segmentDistribution = .fillEqually
+            rows.append(verdict)
         }
 
-        note.placeholderString = placeholder
+        note.placeholderString = "Note (dictating works too)"
         note.bezelStyle = .roundedBezel
         note.usesSingleLineMode = false
         note.cell?.wraps = true
         note.cell?.isScrollable = false
+        note.delegate = self
         note.heightAnchor.constraint(equalToConstant: 52).isActive = true
         rows.append(note)
 
@@ -49,12 +57,9 @@ final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
         cancel.keyEquivalent = "\u{1b}"
         save.target = self
         save.action = #selector(savePressed)
-        save.isEnabled = !requiresNote
-        note.delegate = self
         save.keyEquivalent = "\r"
         save.bezelColor = Style.violet
-        let buttons = NSStackView(views: [NSView(), cancel, save])
-        rows.append(buttons)
+        rows.append(NSStackView(views: [NSView(), cancel, save]))
 
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
@@ -70,14 +75,25 @@ final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.delegate = self
+        updateSave()
+    }
+
+    private var kind: Feedback.Kind {
+        hasDictation && verdict.selectedSegment >= 0 ? Self.kinds[verdict.selectedSegment] : .general
+    }
+
+    // Felt right or wrong says something on its own; anything else needs a note.
+    @objc private func updateSave() {
+        let hasNote = !note.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        save.isEnabled = kind == .general ? hasNote : true
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        save.isEnabled = !requiresNote || !note.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        updateSave()
     }
 
     @objc private func savePressed() {
-        onSave(note.stringValue)
+        onSave(kind, note.stringValue)
         popover.close()
     }
 

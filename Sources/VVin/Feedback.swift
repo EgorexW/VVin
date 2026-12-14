@@ -18,26 +18,17 @@ enum Feedback {
         case right, wrong, general
         // Written by the app itself when its health check finds a problem.
         case issue
-
-        var question: String {
-            switch self {
-            case .right: "What felt right?"
-            case .wrong: "What felt wrong?"
-            case .general, .issue: "Feedback"
-            }
-        }
     }
 
     static let folder = Paths.support.appendingPathComponent("Feedback")
 
-    static func ask(_ kind: Kind, about dictation: Dictation?, from anchor: NSView) {
+    static func ask(about dictation: Dictation?, from anchor: NSView) {
         let quote: String? = switch dictation?.result.text {
         case nil: nil
         case "": "Last dictation pasted nothing."
         case let text?: "“\(text.prefix(300))”"
         }
-        let placeholder = kind == .general ? "Your note (dictating works too)" : "Optional note (dictating works too)"
-        FeedbackPopover.show(from: anchor, title: kind.question, quote: quote, placeholder: placeholder, requiresNote: kind == .general) { note in
+        FeedbackPopover.show(from: anchor, quote: quote) { kind, note in
             save(kind, note: note, dictation: dictation)
         }
     }
