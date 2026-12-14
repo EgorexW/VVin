@@ -250,7 +250,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = header
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
-            pasteLastItem, historyItem, .separator(),
+            // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
+            pasteLastItem, .separator(),
             muteItem, loginItem, .separator(),
             .sectionHeader(title: "Feedback"), rightItem, wrongItem, generalItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),

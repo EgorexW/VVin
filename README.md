@@ -21,7 +21,7 @@ VVin understands English and Polish and works out which one you're speaking by i
 
 ## History
 
-Choose **History…** in the menu to look back at everything you've dictated. Every dictation's text is kept for good, and its recording for 30 days, so you can listen again to what you actually said. Search the list, double-click an entry to copy it, or right-click to play its recording.
+VVin keeps the text of every dictation for good, and its recording for 30 days, in `~/Library/Application Support/VVin/History`.
 
 ## The menu
 
