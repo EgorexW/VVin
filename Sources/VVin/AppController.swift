@@ -173,6 +173,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let recordedAt = recordingStartedAt
         let targetApp = recordingTargetApp
         let whileDictating = quieter.lastAction
+        let playing = quieter.playing
         let id = dictationID
         let recentLanguage = lastDictation.flatMap { Date().timeIntervalSince($0.recordedAt) < 600 ? $0.result.language : nil }
         transcriptionQueue.async { [unowned self] in
@@ -180,7 +181,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let result = transcriber.transcribe(samples, recentLanguage: recentLanguage)
             let dictation = Dictation(
                 samples: samples, result: result, recordedAt: recordedAt, transcriptionSeconds: Date().timeIntervalSince(started),
-                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating
+                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating, playing: playing
             )
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation

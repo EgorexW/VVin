@@ -67,6 +67,27 @@ final class Recorder {
     }
 }
 
+// How loud the background and the voice were, in dB: the quietest and loudest tenth of 20 ms frames. The gap
+// between them shows whether music or noise was competing with his voice.
+struct AudioLevels {
+    let backgroundDB: Double
+    let speechDB: Double
+
+    init?(_ samples: [Float]) {
+        let frame = 320
+        var rms: [Double] = []
+        for start in stride(from: 0, to: samples.count - frame, by: frame) {
+            var sum = 0.0
+            for sample in samples[start..<start + frame] { sum += Double(sample * sample) }
+            if sum > 0 { rms.append((sum / Double(frame)).squareRoot()) }
+        }
+        rms.sort()
+        guard rms.count >= 20 else { return nil }
+        backgroundDB = 20 * log10(rms[rms.count / 10])
+        speechDB = 20 * log10(rms[rms.count * 9 / 10])
+    }
+}
+
 func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> [Float] {
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * whisperFormat.sampleRate / buffer.format.sampleRate) + 64
     let output = AVAudioPCMBuffer(pcmFormat: whisperFormat, frameCapacity: capacity)!

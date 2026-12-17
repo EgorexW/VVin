@@ -16,6 +16,8 @@ final class Quieter {
     private var pausedApp: String?
     // A plain-words record of what happened, saved with feedback.
     private(set) var lastAction = "nothing yet"
+    // What was playing when the dictation started, whatever the mode, so its effect on accuracy can be checked.
+    private(set) var playing: String?
 
     var mode: Mode {
         get {
@@ -29,17 +31,20 @@ final class Quieter {
     func begin() {
         session += 1
         active = true
+        playing = nil
         let mode = mode
-        guard mode != .nothing else {
-            lastAction = "set to do nothing"
-            return
-        }
+        lastAction = mode == .nothing ? "set to do nothing" : "nothing was playing"
         let current = session
         // After the start sound, so muting doesn't cut it off.
         DispatchQueue.main.asyncAfter(deadline: .now() + Chime.duration) { [self] in
             NowPlaying.current { [self] state in
                 // The dictation may already be over (a short tap); quieting it now would outlast it.
                 guard active, current == session else { return }
+                if case let .media(_, name, true) = state { playing = name }
+                guard mode != .nothing else {
+                    lastAction = playing.map { "left \($0) playing" } ?? "set to do nothing"
+                    return
+                }
                 quiet(state, mode: mode)
             }
         }

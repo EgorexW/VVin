@@ -12,6 +12,12 @@ enum History {
         let transcriptionSeconds: Double
         let app: String?
         let recording: String?
+        // Added 2026-12-17, so older entries don't have them.
+        let playing: String?
+        let confidence: Float?
+        let unsureWords: [String]?
+        let backgroundDB: Double?
+        let speechDB: Double?
 
         var recordingURL: URL? {
             recording.map { History.recordings.appendingPathComponent($0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
@@ -50,10 +56,13 @@ enum History {
             let id = stamp.string(from: dictation.recordedAt)
             let recording = "\(id).m4a"
             let saved = writeAAC(dictation.samples, to: recordings.appendingPathComponent(recording))
+            let levels = dictation.levels
             let entry = Entry(
                 id: id, date: dictation.recordedAt, text: dictation.result.text, raw: dictation.result.raw, language: dictation.result.language,
                 audioSeconds: Double(dictation.samples.count) / whisperFormat.sampleRate, transcriptionSeconds: dictation.transcriptionSeconds,
-                app: dictation.targetApp, recording: saved ? recording : nil
+                app: dictation.targetApp, recording: saved ? recording : nil,
+                playing: dictation.playing, confidence: dictation.result.confidence, unsureWords: dictation.result.unsureWords,
+                backgroundDB: levels?.backgroundDB, speechDB: levels?.speechDB
             )
             var line = try! encoder.encode(entry)
             line.append(0x0A)

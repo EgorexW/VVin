@@ -9,6 +9,8 @@ struct Dictation {
     let heldKey: Bool
     let targetApp: String?
     let whileDictating: String
+    let playing: String?
+    var levels: AudioLevels? { AudioLevels(samples) }
 }
 
 // Each saved feedback is a folder with a JSON file and, when there was a dictation, its audio,
@@ -52,6 +54,10 @@ enum Feedback {
         let targetApp: String?
         let whileDictating: String
         let model: String
+        let confidence: Float?
+        let unsureWords: [String]
+        let backgroundDB: Double?
+        let speechDB: Double?
     }
 
     static func save(_ kind: Kind, note: String, dictation: Dictation?) {
@@ -74,7 +80,11 @@ enum Feedback {
                 recordingMode: $0.heldKey ? "hold" : "tap",
                 targetApp: $0.targetApp,
                 whileDictating: $0.whileDictating,
-                model: (Paths.model as NSString).lastPathComponent
+                model: (Paths.model as NSString).lastPathComponent,
+                confidence: $0.result.confidence,
+                unsureWords: $0.result.unsureWords,
+                backgroundDB: $0.levels?.backgroundDB,
+                speechDB: $0.levels?.speechDB
             )
         })
         let encoder = JSONEncoder()

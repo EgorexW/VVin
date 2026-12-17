@@ -28,6 +28,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--transcribe" {
         clock = Date()
         let result = transcriber.transcribe(samples)
         print(String(format: "\n%@ (%.1fs audio, %@, transcribed in %.2fs, memory %.0f MB):\n%@", path, Double(samples.count) / 16_000, result.language, Date().timeIntervalSince(clock), memoryFootprintMB(), result.text))
+        if let confidence = result.confidence { print(String(format: "confidence %.2f, unsure: %@", confidence, result.unsureWords.joined(separator: " "))) }
     }
     transcriber.close()
     exit(0)

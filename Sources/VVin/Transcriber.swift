@@ -29,6 +29,9 @@ final class Transcriber {
         let language: String
         let languageScores: [String: Float]
         let engineStatus: Int32
+        // Whisper's own probability for each word piece it wrote: the average, and the pieces it was least sure of.
+        let confidence: Float?
+        let unsureWords: [String]
     }
 
     // `recentLanguage` is the language of a dictation from the last few minutes, used when this one is too short
@@ -70,7 +73,27 @@ final class Transcriber {
             }
         }
         let raw = status == 0 ? (0..<whisper_full_n_segments(context)).map { String(cString: whisper_full_get_segment_text(context, $0)) }.joined() : ""
-        return Transcription(text: TextCleanup.clean(raw), raw: raw, language: chosen, languageScores: scores, engineStatus: status)
+        let (confidence, unsure) = status == 0 ? tokenConfidence() : (nil, [])
+        return Transcription(
+            text: TextCleanup.clean(raw), raw: raw, language: chosen, languageScores: scores, engineStatus: status,
+            confidence: confidence, unsureWords: unsure
+        )
+    }
+
+    private func tokenConfidence() -> (Float?, [String]) {
+        let endOfText = whisper_token_eot(context)
+        var probabilities: [Float] = []
+        var unsure: [String] = []
+        for segment in 0..<whisper_full_n_segments(context) {
+            for token in 0..<whisper_full_n_tokens(context, segment) where whisper_full_get_token_id(context, segment, token) < endOfText {
+                let p = whisper_full_get_token_p(context, segment, token)
+                probabilities.append(p)
+                let text = String(cString: whisper_full_get_token_text(context, segment, token)).trimmingCharacters(in: .whitespaces)
+                if p < 0.5, unsure.count < 10, text.contains(where: \.isLetter) { unsure.append(text) }
+            }
+        }
+        guard !probabilities.isEmpty else { return (nil, []) }
+        return (probabilities.reduce(0, +) / Float(probabilities.count), unsure)
     }
 
     // Free auto-detection sometimes hears a third language; scoring all of them and keeping
