@@ -39,7 +39,6 @@ final class Transcriber {
         params.no_context = true
         params.single_segment = false
         params.temperature = 0.2
-        params.n_max_text_ctx = 0
 
         var vadParams = whisper_vad_default_params()
         vadParams.threshold = 0.5
@@ -53,11 +52,18 @@ final class Transcriber {
 
         let scores = languageScores(in: padded, threads: params.n_threads)
         let chosen = scores.max { $0.value < $1.value }!.key
+        // Without a punctuated example, Whisper can drop all capitals and punctuation for the rest of a long
+        // dictation. Carrying the prompt into every 30-second window keeps each one punctuated.
+        let prompt = Self.prompts[chosen]!
+        params.carry_initial_prompt = true
         let status: Int32 = chosen.withCString { language in
             vadModelPath.withCString { vadPath in
-                params.language = language
-                params.vad_model_path = vadPath
-                return padded.withUnsafeBufferPointer { whisper_full(context, params, $0.baseAddress, Int32($0.count)) }
+                prompt.withCString { prompt in
+                    params.language = language
+                    params.vad_model_path = vadPath
+                    params.initial_prompt = prompt
+                    return padded.withUnsafeBufferPointer { whisper_full(context, params, $0.baseAddress, Int32($0.count)) }
+                }
             }
         }
         let raw = status == 0 ? (0..<whisper_full_n_segments(context)).map { String(cString: whisper_full_get_segment_text(context, $0)) }.joined() : ""
@@ -67,6 +73,8 @@ final class Transcriber {
     // Free auto-detection sometimes hears a third language; scoring all of them and keeping
     // only the best of these never transcribes into anything else.
     private static let spokenLanguages = ["en", "pl"]
+
+    private static let prompts = ["en": "Hello. Here's what I think, so let's start.", "pl": "Cześć. Słuchaj, myślę, że zrobimy to tak."]
 
     private func languageScores(in samples: [Float], threads: Int32) -> [String: Float] {
         _ = samples.withUnsafeBufferPointer { whisper_pcm_to_mel(context, $0.baseAddress, Int32($0.count), threads) }

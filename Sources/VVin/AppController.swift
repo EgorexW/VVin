@@ -19,8 +19,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Loaded model plus a dictation sits around 900 MB; well past that means something is leaking.
     private static let memoryWarningMB = 1_500.0
-    // Dictations take 1–2 s on this Mac whatever their length.
-    private static let slowTranscriptionSeconds = 5.0
+    // Short dictations take about a second and long ones run about 50× faster than speech, so this leaves
+    // plenty of room before calling one slow.
+    private static func isSlow(_ dictation: Dictation) -> Bool {
+        dictation.transcriptionSeconds > 5 + Double(dictation.samples.count) / 16_000 / 20
+    }
 
     private let recorder = Recorder()
     private let quieter = Quieter()
@@ -73,6 +76,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
         startHotkeysOnceTrusted()
         History.pruneRecordings()
+        EventLog.trim()
+        EventLog.write("launched")
 
         let memoryCheck = Timer(timeInterval: 60, repeats: true) { [unowned self] _ in
             let memory = memoryFootprintMB()
@@ -85,6 +90,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Shows a warning in the menu bar and saves it next to the feedback, with the last dictation as context.
     // One warning at a time, so a lasting problem isn't recorded every minute.
     private func raise(_ message: String) {
+        EventLog.write("warning: \(message)")
         guard issue == nil else { return }
         issue = message
         Feedback.save(.issue, note: message + String(format: " (memory %.0f MB)", memoryFootprintMB()), dictation: lastDictation)
@@ -109,6 +115,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Tap toggles hands-free recording; holding for half a second or more records until release.
     private func dictationKey(isDown: Bool) {
+        EventLog.write("key \(isDown ? "down" : "up") while \(state)")
         if isDown {
             switch state {
             case .idle:
@@ -144,11 +151,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingTargetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         state = .recording
         overlay.show(.listening)
+        EventLog.write("recording started in \(recordingTargetApp ?? "unknown app")")
     }
 
     private func finishRecording(heldKey: Bool) {
         let samples = recorder.stop()
         quieter.end()
+        EventLog.write(String(format: "recording stopped (%@), %.1f s of audio", heldKey ? "key released" : "key pressed again", Double(samples.count) / 16_000))
         state = .transcribing
         overlay.show(.working)
         let recordedAt = recordingStartedAt
@@ -164,15 +173,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation
+                EventLog.write(String(format: "transcribed in %.1f s, %d characters%@", dictation.transcriptionSeconds, result.text.count, id == dictationID ? "" : ", cancelled so not pasted"))
                 guard id == dictationID else { return }
                 History.add(dictation) { HistoryWindow.reloadIfOpen() }
                 overlay.hide()
                 state = .idle
                 if !result.text.isEmpty { Paster.paste(result.text + " ") }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
-                if dictation.transcriptionSeconds > Self.slowTranscriptionSeconds {
-                    raise(String(format: "Transcribing took %.1f s", dictation.transcriptionSeconds))
-                }
+                if Self.isSlow(dictation) { raise("Transcription was unusually slow") }
             }
         }
     }
@@ -183,6 +191,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .idle:
             return false
         case .recording:
+            EventLog.write("recording cancelled")
             _ = recorder.stop()
             quieter.end()
             pressStartedAt = nil

@@ -37,6 +37,20 @@ let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller
 app.setActivationPolicy(.accessory)
+// A menu bar app has no menu bar of its own, so without this ⌘V, ⌘C, ⌘A and ⌘Z do nothing in its text fields.
+let editMenu = NSMenu(title: "Edit")
+editMenu.items = [
+    NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"),
+    NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"),
+    NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+    NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+    NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+    NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+]
+let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+editItem.submenu = editMenu
+app.mainMenu = NSMenu()
+app.mainMenu!.addItem(editItem)
 // A plain kill (build.sh, logout) goes through the normal quit, so the Mac gets unmuted and the mic key handed back.
 signal(SIGTERM, SIG_IGN)
 let terminationSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

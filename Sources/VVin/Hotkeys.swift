@@ -31,6 +31,7 @@ final class Hotkeys {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             CGEvent.tapEnable(tap: tap!, enable: true)
+            EventLog.write(type == .tapDisabledByTimeout ? "key tap re-enabled after timeout" : "key tap re-enabled after user input")
             return Unmanaged.passUnretained(event)
         }
         let key = event.getIntegerValueField(.keyboardEventKeycode)
