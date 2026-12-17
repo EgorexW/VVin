@@ -7,3 +7,4 @@ Vendor/whisper.xcframework/*/dSYMs/
 .idea/
 .vscode/
 .swiftpm/
+.claude/worktrees/
