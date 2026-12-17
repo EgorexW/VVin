@@ -4,13 +4,40 @@ let whisperFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 1
 
 final class Recorder {
     var onLevel: ((Float) -> Void)?
+    // Called after the audio devices change mid-recording, with the error if recording couldn't go on.
+    var onDeviceChange: ((Error?) -> Void)?
 
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var recording = false
+    private var silencedSamples = 0
 
-    func start() throws {
+    init() {
+        // Plugging in headphones or switching the output stops the engine without a word, which left a dictation
+        // silently recording nothing. Restarting it on the new devices keeps what was already recorded.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [unowned self] _ in
+            guard recording else { return }
+            engine.inputNode.removeTap(onBus: 0)
+            do {
+                try startEngine()
+                onDeviceChange?(nil)
+            } catch {
+                onDeviceChange?(error)
+            }
+        }
+    }
+
+    // The first `silencing` seconds are recorded as silence, so the start sound doesn't reach Whisper. Tested on
+    // his recordings: speech never starts that early, while a loud start sound changed the first word of 3 in 7.
+    func start(silencing: TimeInterval) throws {
+        silencedSamples = Int(silencing * whisperFormat.sampleRate)
         lock.withLock { samples.removeAll(keepingCapacity: true) }
+        try startEngine()
+        recording = true
+    }
+
+    private func startEngine() throws {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         let converter = AVAudioConverter(from: inputFormat, to: whisperFormat)!
@@ -31,9 +58,12 @@ final class Recorder {
     }
 
     func stop() -> [Float] {
+        recording = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        return lock.withLock { samples }
+        var recorded = lock.withLock { samples }
+        for i in 0..<min(silencedSamples, recorded.count) { recorded[i] = 0 }
+        return recorded
     }
 }
 

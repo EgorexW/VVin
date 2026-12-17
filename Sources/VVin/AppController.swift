@@ -46,7 +46,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         (.mute, NSMenuItem(title: "Mute Sound", action: #selector(chooseMode), keyEquivalent: "")),
         (.nothing, NSMenuItem(title: "Do Nothing", action: #selector(chooseMode), keyEquivalent: "")),
     ]
-    private let whileDictatingItem = NSMenuItem(title: "While Dictating", action: nil, keyEquivalent: "")
     private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: #selector(cancelFromMenu), keyEquivalent: "\u{1b}")
     private let feedbackItem = NSMenuItem(title: "Feedback…", action: #selector(giveFeedback), keyEquivalent: "")
 
@@ -71,6 +70,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.updateIcon() } }
 
         recorder.onLevel = { [unowned self] in overlay.push(level: $0) }
+        recorder.onDeviceChange = { [unowned self] error in
+            if let error {
+                EventLog.write("audio devices changed, recording stopped: \(error.localizedDescription)")
+                raise("Recording stopped when the audio devices changed")
+                if state == .recording { finishRecording(heldKey: false) }
+            } else {
+                EventLog.write("audio devices changed, recording continued")
+            }
+        }
         hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0) }
         hotkeys.onEscape = { [unowned self] in cancel() }
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
@@ -139,9 +147,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.button!.performClick(nil)
             return
         }
+        Chime.start()
         quieter.begin()
         do {
-            try recorder.start()
+            try recorder.start(silencing: Chime.duration)
         } catch {
             quieter.end()
             raise("Couldn't start recording: \(error.localizedDescription)")
@@ -157,6 +166,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func finishRecording(heldKey: Bool) {
         let samples = recorder.stop()
         quieter.end()
+        Chime.stop()
         EventLog.write(String(format: "recording stopped (%@), %.1f s of audio", heldKey ? "key released" : "key pressed again", Double(samples.count) / 16_000))
         state = .transcribing
         overlay.show(.working)
@@ -164,9 +174,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let targetApp = recordingTargetApp
         let whileDictating = quieter.lastAction
         let id = dictationID
+        let recentLanguage = lastDictation.flatMap { Date().timeIntervalSince($0.recordedAt) < 600 ? $0.result.language : nil }
         transcriptionQueue.async { [unowned self] in
             let started = Date()
-            let result = transcriber.transcribe(samples)
+            let result = transcriber.transcribe(samples, recentLanguage: recentLanguage)
             let dictation = Dictation(
                 samples: samples, result: result, recordedAt: recordedAt, transcriptionSeconds: Date().timeIntervalSince(started),
                 heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating
@@ -194,6 +205,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             EventLog.write("recording cancelled")
             _ = recorder.stop()
             quieter.end()
+            Chime.stop()
             pressStartedAt = nil
         case .transcribing:
             dictationID += 1
@@ -224,7 +236,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (feedbackItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
-        whileDictatingItem.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)
         for (item, symbol) in symbols {
             item.target = self
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -235,7 +246,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
             cancelItem, pasteLastItem, .separator(),
-            whileDictatingItem, feedbackItem, .separator(),
+            // Straight in the menu rather than a submenu, so the current mode shows as soon as the menu opens.
+            .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, .separator(),
+            feedbackItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ] { menu.addItem(item) }
         statusItem.menu = menu
@@ -249,7 +262,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dismissItem.isHidden = issue == nil
         pasteLastItem.isEnabled = !(lastDictation?.result.text.isEmpty ?? true)
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
-        whileDictatingItem.submenu = whileDictatingMenu()
         cancelItem.isEnabled = state != .idle
 
         let status = if let attention { attention } else {
@@ -302,33 +314,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func chooseMode(_ sender: NSMenuItem) {
         quieter.mode = modeItems.first { $0.1 === sender }!.0
-    }
-
-    // The three choices, then the apps VVin has seen playing; ticked ones are left alone while dictating.
-    private func whileDictatingMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for (_, item) in modeItems { menu.addItem(item) }
-        menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "Keep Playing"))
-        let keep = quieter.keepPlaying
-        for (bundleID, name) in quieter.seenPlayers.sorted(by: { $0.value.localizedCaseInsensitiveCompare($1.value) == .orderedAscending }) {
-            let item = NSMenuItem(title: name, action: #selector(toggleKeepPlaying), keyEquivalent: "")
-            item.target = self
-            item.representedObject = bundleID
-            item.state = keep.contains(bundleID) ? .on : .off
-            item.isEnabled = quieter.mode != .nothing
-            menu.addItem(item)
-        }
-        let hint = NSMenuItem(title: "Apps appear here once VVin sees them play", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        menu.addItem(hint)
-        return menu
-    }
-
-    @objc private func toggleKeepPlaying(_ sender: NSMenuItem) {
-        let bundleID = sender.representedObject as! String
-        if quieter.keepPlaying.contains(bundleID) { quieter.keepPlaying.remove(bundleID) } else { quieter.keepPlaying.insert(bundleID) }
     }
 
     @objc private func giveFeedback() {

@@ -3,6 +3,7 @@ import whisper
 
 final class Transcriber {
     private let context: OpaquePointer
+    private let vad: OpaquePointer
     private let vadModelPath: String
 
     init(modelPath: String, vadModelPath: String) {
@@ -13,6 +14,12 @@ final class Transcriber {
             fatalError("Could not load the speech model at \(modelPath)")
         }
         self.context = context
+        var vadParams = whisper_vad_default_context_params()
+        vadParams.use_gpu = false
+        guard let vad = whisper_vad_init_from_file_with_params(vadModelPath, vadParams) else {
+            fatalError("Could not load the voice detection model at \(vadModelPath)")
+        }
+        self.vad = vad
         self.vadModelPath = vadModelPath
     }
 
@@ -24,7 +31,9 @@ final class Transcriber {
         let engineStatus: Int32
     }
 
-    func transcribe(_ samples: [Float]) -> Transcription {
+    // `recentLanguage` is the language of a dictation from the last few minutes, used when this one is too short
+    // to tell.
+    func transcribe(_ samples: [Float], recentLanguage: String? = nil) -> Transcription {
         // Whisper refuses clips under a second, so short taps like "Yes." get trailing silence.
         let minimumSamples = 16_000 + 1_600
         let padded = samples.count < minimumSamples ? samples + [Float](repeating: 0, count: minimumSamples - samples.count) : samples
@@ -40,20 +49,14 @@ final class Transcriber {
         params.single_segment = false
         params.temperature = 0.2
 
-        var vadParams = whisper_vad_default_params()
-        vadParams.threshold = 0.5
-        vadParams.min_speech_duration_ms = 250
-        vadParams.min_silence_duration_ms = 100
-        vadParams.max_speech_duration_s = .greatestFiniteMagnitude
-        vadParams.speech_pad_ms = 30
-        vadParams.samples_overlap = 0.1
-        params.vad_params = vadParams
+        params.vad_params = Self.vadParams
         params.vad = true
 
-        let scores = languageScores(in: padded, threads: params.n_threads)
-        let chosen = scores.max { $0.value < $1.value }!.key
+        let (chosen, scores) = language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
         // Without a punctuated example, Whisper can drop all capitals and punctuation for the rest of a long
-        // dictation. Carrying the prompt into every 30-second window keeps each one punctuated.
+        // dictation. Carrying the prompt into every 30-second window keeps each one punctuated. The prompts are
+        // spoken-style, repetitions included, so Whisper keeps his repetitions and word order instead of
+        // tidying them like subtitles.
         let prompt = Self.prompts[chosen]!
         params.carry_initial_prompt = true
         let status: Int32 = chosen.withCString { language in
@@ -74,7 +77,49 @@ final class Transcriber {
     // only the best of these never transcribes into anything else.
     private static let spokenLanguages = ["en", "pl"]
 
-    private static let prompts = ["en": "Hello. Here's what I think, so let's start.", "pl": "Cześć. Słuchaj, myślę, że zrobimy to tak."]
+    private static let prompts = [
+        "en": "So, so listen. I think, I think we'll do it like this.",
+        "pl": "No i, no i słuchaj. Ja myślę, że, że zrobimy to tak.",
+    ]
+
+    private static let vadParams: whisper_vad_params = {
+        var params = whisper_vad_default_params()
+        params.threshold = 0.5
+        params.min_speech_duration_ms = 250
+        params.min_silence_duration_ms = 100
+        params.max_speech_duration_s = .greatestFiniteMagnitude
+        params.speech_pad_ms = 30
+        params.samples_overlap = 0.1
+        return params
+    }()
+
+    // Whisper guesses the language from the whole clip, and a short Polish one with silence around it sometimes
+    // scores as English, which then comes out translated. An unsure guess is retried on the speech alone, and a
+    // still unsure one (a word or two) follows the dictation just before it. Tested on his history: this fixed
+    // the three Polish dictations that came out English and changed none of the other 97.
+    private func language(of samples: [Float], padded: [Float], recentLanguage: String?, threads: Int32) -> (String, [String: Float]) {
+        var scores = languageScores(in: padded, threads: threads)
+        var best = scores.max { $0.value < $1.value }!
+        guard best.value < 0.5 else { return (best.key, scores) }
+        scores = languageScores(in: speechOnly(samples), threads: threads)
+        best = scores.max { $0.value < $1.value }!
+        if best.value < 0.3, let recentLanguage { return (recentLanguage, scores) }
+        return (best.key, scores)
+    }
+
+    private func speechOnly(_ samples: [Float]) -> [Float] {
+        guard let segments = samples.withUnsafeBufferPointer({ whisper_vad_segments_from_samples(vad, Self.vadParams, $0.baseAddress, Int32($0.count)) }) else { return samples }
+        defer { whisper_vad_free_segments(segments) }
+        var speech: [Float] = []
+        for i in 0..<whisper_vad_segments_n_segments(segments) {
+            // Segment times are in hundredths of a second.
+            let start = Int(whisper_vad_segments_get_segment_t0(segments, i) * 160)
+            let end = min(samples.count, Int(whisper_vad_segments_get_segment_t1(segments, i) * 160))
+            if start < end { speech += samples[start..<end] }
+        }
+        guard !speech.isEmpty else { return samples }
+        return speech.count < 17_600 ? speech + [Float](repeating: 0, count: 17_600 - speech.count) : speech
+    }
 
     private func languageScores(in samples: [Float], threads: Int32) -> [String: Float] {
         _ = samples.withUnsafeBufferPointer { whisper_pcm_to_mel(context, $0.baseAddress, Int32($0.count), threads) }
@@ -85,6 +130,7 @@ final class Transcriber {
 
     // The GPU backend aborts at process exit if a model is still loaded.
     func close() {
+        whisper_vad_free(vad)
         whisper_free(context)
     }
 }

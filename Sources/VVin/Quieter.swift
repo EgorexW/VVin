@@ -1,17 +1,14 @@
 import Foundation
 
 // Quiets whatever is playing while he dictates: pauses it or mutes the Mac, his choice, and only when something
-// is actually playing that isn't on his "keep playing" list (Brain.fm by default).
+// is actually playing. He switches the mode himself, e.g. to Do Nothing for music he wants to keep going.
 final class Quieter {
     enum Mode: String, CaseIterable {
         case pause, mute, nothing
     }
 
     private static let modeKey = "whileDictating"
-    private static let keepKey = "keepPlaying"
-    private static let seenKey = "seenPlayers"
     private static let legacyMuteKey = "muteWhileRecording"
-    private static let brainFM = "com.electron.brain.fm"
 
     private let muter = Muter()
     private var session = 0
@@ -29,17 +26,6 @@ final class Quieter {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Self.modeKey) }
     }
 
-    var keepPlaying: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: Self.keepKey) ?? [Self.brainFM]) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: Self.keepKey) }
-    }
-
-    // Every app seen playing, bundle ID to name, so the menu can offer it in the "keep playing" list.
-    var seenPlayers: [String: String] {
-        get { (UserDefaults.standard.dictionary(forKey: Self.seenKey) as? [String: String]) ?? [Self.brainFM: "Brain.fm"] }
-        set { UserDefaults.standard.set(newValue, forKey: Self.seenKey) }
-    }
-
     func begin() {
         session += 1
         active = true
@@ -49,28 +35,32 @@ final class Quieter {
             return
         }
         let current = session
-        NowPlaying.current { [self] state in
-            // The dictation may already be over (a short tap); quieting it now would outlast it.
-            guard active, current == session else { return }
-            switch state {
-            case .unavailable:
-                // If macOS ever closes the Now Playing route, muting still works.
+        // After the start sound, so muting doesn't cut it off.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Chime.duration) { [self] in
+            NowPlaying.current { [self] state in
+                // The dictation may already be over (a short tap); quieting it now would outlast it.
+                guard active, current == session else { return }
+                quiet(state, mode: mode)
+            }
+        }
+    }
+
+    private func quiet(_ state: NowPlaying.State, mode: Mode) {
+        switch state {
+        case .unavailable:
+            // If macOS ever closes the Now Playing route, muting still works.
+            muter.mute()
+            lastAction = "muted (Now Playing unavailable)"
+        case .nothing, .media(_, _, false):
+            lastAction = "nothing was playing"
+        case let .media(bundleID, name, true):
+            if mode == .pause {
+                NowPlaying.pause()
+                pausedApp = bundleID
+                lastAction = "paused \(name)"
+            } else {
                 muter.mute()
-                lastAction = "muted (Now Playing unavailable)"
-            case .nothing, .media(_, _, false):
-                lastAction = "nothing was playing"
-            case let .media(bundleID, name, true):
-                seenPlayers[bundleID] = name
-                if keepPlaying.contains(bundleID) {
-                    lastAction = "kept \(name) playing"
-                } else if mode == .pause {
-                    NowPlaying.pause()
-                    pausedApp = bundleID
-                    lastAction = "paused \(name)"
-                } else {
-                    muter.mute()
-                    lastAction = "muted for \(name)"
-                }
+                lastAction = "muted for \(name)"
             }
         }
     }
