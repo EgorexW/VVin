@@ -144,6 +144,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startRecording() {
         guard microphoneAllowed else {
+            EventLog.write("recording not started: no microphone access")
             updateIcon()
             statusItem.button!.performClick(nil)
             return
