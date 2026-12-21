@@ -5,8 +5,11 @@ enum Paster {
     // button) counts as "nowhere to paste": apps built on web views often report a bare window or group even
     // when the cursor is in a text box, and for those the paste still goes ahead.
     static func focusIsClearlyNotText() -> (Bool, String) {
+        let system = AXUIElementCreateSystemWide()
+        // A hung app would otherwise hold VVin for the default six seconds before the paste.
+        AXUIElementSetMessagingTimeout(system, 0.25)
         var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return (false, "no focused element") }
         let element = focused as! AXUIElement
         var role: CFTypeRef?

@@ -74,11 +74,7 @@ final class Transcriber {
         // dictation. Carrying the prompt into every 30-second window keeps each one punctuated. The prompts are
         // spoken-style, repetitions included, so Whisper keeps his repetitions and word order instead of
         // tidying them like subtitles.
-        var (chosen, scores) = language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
-        if let forced {
-            chosen = forced
-            scores = [:]
-        }
+        let (chosen, scores) = forced.map { ($0, [:]) } ?? language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
         let prompt = Self.prompts[chosen]! + (chosen == "en" ? Self.dictionaryHint() : "")
         params.carry_initial_prompt = true
         let status: Int32 = chosen.withCString { language in

@@ -225,8 +225,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let id = dictationID
         let started = recordingsStarted.withLock { $0 }
         transcriptionQueue.async { [unowned self] in
-            guard transcriber.switchedToPolish(dictation.samples, from: dictation.result.language) else { return }
-            guard let fixed = transcriber.transcribeByLanguage(dictation.samples, stop: { [unowned self] in self.recordingsStarted.withLock { $0 } != started }) else { return }
+            let stop = { [unowned self] in self.recordingsStarted.withLock { $0 } != started }
+            guard !stop(), transcriber.switchedToPolish(dictation.samples, from: dictation.result.language),
+                  let fixed = transcriber.transcribeByLanguage(dictation.samples, stop: stop) else { return }
             DispatchQueue.main.async { [unowned self] in
                 EventLog.write("switched language partway, written out again as \(fixed.language)")
                 guard id == dictationID, lastDictation?.recordedAt == dictation.recordedAt, !fixed.text.isEmpty else { return }
