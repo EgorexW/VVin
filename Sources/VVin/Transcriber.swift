@@ -77,22 +77,44 @@ final class Transcriber {
         let (chosen, scores) = forced.map { ($0, [:]) } ?? language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
         let prompt = Self.prompts[chosen]! + (chosen == "en" ? Self.dictionaryHint() : "")
         params.carry_initial_prompt = true
-        let status: Int32 = chosen.withCString { language in
-            vadModelPath.withCString { vadPath in
-                prompt.withCString { prompt in
-                    params.language = language
-                    params.vad_model_path = vadPath
-                    params.initial_prompt = prompt
-                    return padded.withUnsafeBufferPointer { whisper_full(context, params, $0.baseAddress, Int32($0.count)) }
+        func run(prompt: String) -> (Int32, String) {
+            let status: Int32 = chosen.withCString { language in
+                vadModelPath.withCString { vadPath in
+                    prompt.withCString { prompt in
+                        params.language = language
+                        params.vad_model_path = vadPath
+                        params.initial_prompt = prompt
+                        return padded.withUnsafeBufferPointer { whisper_full(context, params, $0.baseAddress, Int32($0.count)) }
+                    }
                 }
             }
+            let raw = status == 0 ? (0..<whisper_full_n_segments(context)).map { String(cString: whisper_full_get_segment_text(context, $0)) }.joined() : ""
+            return (status, raw)
         }
-        let raw = status == 0 ? (0..<whisper_full_n_segments(context)).map { String(cString: whisper_full_get_segment_text(context, $0)) }.joined() : ""
+        var (status, raw) = run(prompt: prompt)
+        // When Whisper can't make out the speech it sometimes writes the example prompt back instead, over and
+        // over: a Polish clip read in a German accent came out as "We'll do it like this." four times, and
+        // heavy noise did the same in 4 of 360 tests. Output made only of the prompt's own sentences is
+        // written out again without one.
+        if status == 0, Self.onlyEchoes(raw, of: prompt) {
+            (status, raw) = run(prompt: "")
+        }
         let (confidence, unsure) = status == 0 ? tokenConfidence() : (nil, [])
         return Transcription(
             text: TextCleanup.clean(raw), raw: raw, language: chosen, languageScores: scores, engineStatus: status,
             confidence: confidence, unsureWords: unsure, switchedLanguage: forced != nil
         )
+    }
+
+    static func onlyEchoes(_ text: String, of prompt: String) -> Bool {
+        func sentences(_ text: String) -> [String] {
+            text.lowercased().split(whereSeparator: { ".?!".contains($0) })
+                .map { $0.filter { $0.isLetter || $0 == " " }.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        let said = sentences(text)
+        let given = sentences(prompt)
+        return !said.isEmpty && said.allSatisfy { sentence in given.contains { $0.hasSuffix(sentence) || sentence.hasSuffix($0) && $0.count > 8 } }
     }
 
     private func tokenConfidence() -> (Float?, [String]) {

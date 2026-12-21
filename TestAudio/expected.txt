@@ -1,0 +1,23 @@
+
+en_polish_voice.wav (5.7s audio, pl)
+I think the transport we've sold be a separate mode. The player kids eat from the top bar.
+
+en.wav (9.1s audio, en)
+So I think the transport view should be a separate mode. The player picks it from the top bar, and then every route shows its cost. Does that make sense?
+
+long.wav (26.6s audio, en)
+Okay, so here is what I want for the council screen. Every company gets one vote, and the votes are shown as small icons next to each law. Ah, when the player hovers a law, the tooltip should explain what it changes. Laws that already passed go to the bottom of the list.
+
+I also want a short history, so you can see who voted for what in the last few rounds. Finally, the screen should close itself once voting ends, and the results appear as a notification.
+
+pl_german_voice.wav (7.3s audio, en)
+Vidae Misi, evidog transportu povinien bei Osognum trüben. Grazvi birago zetkaun ego pasca.
+
+pl.wav (9.3s audio, pl)
+Wydaje mi się, że widok transportu powinien być osobnym trybem. Gracz wybiera go z górnego paska, a potem każda trasa pokazuje swój koszt.
+
+short.wav (0.7s audio, en)
+Yes.
+
+silence.wav (3.1s audio, en)
+
