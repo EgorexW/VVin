@@ -4,11 +4,11 @@ Vibecoded Voice Ink: dictation for the Mac in English and Polish. You talk, and 
 
 ## Dictating
 
-Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out. Then for a second it shows the icon of the app the text went into, or says nothing was heard.
+Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out. Then for a second it shows which app the text went into, or says nothing was heard. If the cursor is clearly not in a text field, nothing is pasted and the pill says so; ⌘⇧V pastes it once you click into one.
 
-The microphone is only open while you dictate, so Bluetooth headphones switch to their call mode for the dictation and go back to full quality right after. Quiet speech is turned up before Whisper hears it.
+The microphone is only open while you dictate, so Bluetooth headphones switch to their call mode for the dictation and go back to full quality right after; paused music waits until they have. Quiet speech is turned up before Whisper hears it.
 
-VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs.
+VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs. A dictation is written out in one language, so one that starts in English and switches to Polish comes out with the Polish part in English; VVin notices afterwards, and ⌘⇧V then pastes it written out as Polish.
 
 ⌘Esc cancels a dictation and ⌘⇧V pastes the last one again. Pasting goes through the clipboard, which is put back afterwards, and clipboard history apps are told to skip the dictated text.
 

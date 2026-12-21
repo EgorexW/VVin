@@ -72,6 +72,15 @@ final class Quieter {
 
     func end() {
         active = false
+        let current = session
+        AudioRoute.whenOutputAtFullQuality { [self] in
+            // A new dictation that started meanwhile keeps the music quiet and ends it itself.
+            guard !active, current == session else { return }
+            restore()
+        }
+    }
+
+    private func restore() {
         muter.restore()
         guard let app = pausedApp else { return }
         pausedApp = nil

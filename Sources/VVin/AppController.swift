@@ -195,14 +195,43 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard id == dictationID else { return }
                 History.add(dictation) { HistoryWindow.reloadIfOpen() }
                 state = .idle
+                let app = NSWorkspace.shared.frontmostApplication
                 if result.text.isEmpty {
                     overlay.showResult(icon: nil, text: "Nothing heard")
                 } else {
-                    Paster.paste(result.text + " ")
-                    overlay.showResult(icon: NSWorkspace.shared.frontmostApplication?.icon, text: "Pasted")
+                    let (notText, focus) = Paster.focusIsClearlyNotText()
+                    EventLog.write("focus in \(app?.localizedName ?? "unknown app"): \(focus)\(notText ? ", so not pasted" : "")")
+                    if notText {
+                        overlay.showResult(icon: nil, text: "No text field, ⌘⇧V pastes it")
+                    } else {
+                        Paster.paste(result.text + " ")
+                        overlay.showResult(icon: app?.icon, text: app?.localizedName ?? "Pasted")
+                    }
+                    fixIfSwitchedToPolish(dictation)
                 }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
                 if Self.isSlow(dictation) { raise("Transcription was unusually slow") }
+            }
+        }
+    }
+
+    // Checked after pasting, so it never delays the text. A fixed version goes to ⌘⇧V rather than replacing
+    // what was pasted, which he may already have edited.
+    private func fixIfSwitchedToPolish(_ dictation: Dictation) {
+        let id = dictationID
+        transcriptionQueue.async { [unowned self] in
+            guard transcriber.switchedToPolish(dictation.samples, from: dictation.result.language) else { return }
+            let fixed = transcriber.transcribe(dictation.samples, forcing: "pl")
+            DispatchQueue.main.async { [unowned self] in
+                EventLog.write("switched to Polish partway, written out again as Polish")
+                guard id == dictationID, lastDictation?.recordedAt == dictation.recordedAt, !fixed.text.isEmpty else { return }
+                lastDictation = Dictation(
+                    samples: dictation.samples, result: fixed, recordedAt: dictation.recordedAt, transcriptionSeconds: dictation.transcriptionSeconds,
+                    heldKey: dictation.heldKey, targetApp: dictation.targetApp, whileDictating: dictation.whileDictating, playing: dictation.playing,
+                    microphone: dictation.microphone
+                )
+                guard state == .idle else { return }
+                overlay.showResult(icon: nil, text: "Switched to Polish, ⌘⇧V pastes it fixed", seconds: 3)
             }
         }
     }

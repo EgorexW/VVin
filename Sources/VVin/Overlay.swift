@@ -5,7 +5,9 @@ final class Overlay {
     private let panel: NSPanel
     private var isShown = false
     private var resultToken = 0
-    private let pill = PillView(frame: NSRect(x: 0, y: 0, width: 88, height: 30))
+    private let pill = PillView(frame: NSRect(x: 0, y: 0, width: Overlay.waveWidth, height: 30))
+    private let material = NSVisualEffectView()
+    private static let waveWidth: CGFloat = 88
 
     init() {
         panel = NSPanel(contentRect: pill.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -16,7 +18,7 @@ final class Overlay {
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         // The system's own HUD material, as used by the volume and brightness overlays.
-        let material = NSVisualEffectView(frame: pill.frame)
+        material.frame = pill.frame
         material.material = .hudWindow
         material.state = .active
         material.wantsLayer = true
@@ -30,6 +32,7 @@ final class Overlay {
 
     func show(_ mode: PillView.Mode) {
         resultToken += 1
+        if mode != .result { resize(to: Self.waveWidth) }
         pill.mode = mode
         guard !isShown else { return }
         isShown = true
@@ -53,6 +56,18 @@ final class Overlay {
         }
     }
 
+    // Grows or shrinks around the pill's centre, so it stays where it was on screen.
+    private func resize(to width: CGFloat) {
+        guard pill.frame.width != width else { return }
+        let size = NSSize(width: width, height: pill.frame.height)
+        var frame = panel.frame
+        frame.origin.x = frame.midX - width / 2
+        frame.size = size
+        panel.setFrame(frame, display: true)
+        material.frame.size = size
+        pill.frame.size = size
+    }
+
     private func fade(to alpha: CGFloat, duration: TimeInterval, then: (() -> Void)? = nil) {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
@@ -66,11 +81,12 @@ final class Overlay {
 
     // A second's note of what happened to the dictation: the icon of the app the text was pasted into, or that
     // nothing was heard. Moving between windows while talking, he can't otherwise tell where the text went.
-    func showResult(icon: NSImage?, text: String) {
+    func showResult(icon: NSImage?, text: String, seconds: TimeInterval = 1.1) {
         show(.result)
         pill.result = (icon, text)
+        resize(to: pill.resultWidth)
         let token = resultToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
             guard token == resultToken else { return }
             hide()
         }
@@ -153,12 +169,23 @@ final class PillView: NSView {
         bars.fill()
     }
 
+    private static let iconSide: CGFloat = 20, iconSpacing: CGFloat = 6, padding: CGFloat = 14
+
+    private var resultText: NSAttributedString {
+        NSAttributedString(string: result.text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor])
+    }
+
+    private var resultContentWidth: CGFloat {
+        (result.icon == nil ? 0 : Self.iconSide + Self.iconSpacing) + ceil(resultText.size().width)
+    }
+
+    var resultWidth: CGFloat { max(88, resultContentWidth + 2 * Self.padding) }
+
     private func drawResult() {
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor]
-        let text = NSAttributedString(string: result.text, attributes: attributes)
-        let iconSide: CGFloat = 16, spacing: CGFloat = 5
-        let iconWidth = result.icon == nil ? 0 : iconSide + spacing
-        var x = bounds.midX - (iconWidth + text.size().width) / 2
+        let text = resultText
+        let iconSide = Self.iconSide
+        let iconWidth = result.icon == nil ? 0 : iconSide + Self.iconSpacing
+        var x = bounds.midX - resultContentWidth / 2
         if let icon = result.icon {
             icon.draw(in: NSRect(x: x, y: bounds.midY - iconSide / 2, width: iconSide, height: iconSide))
             x += iconWidth

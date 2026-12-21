@@ -1,6 +1,30 @@
 import AppKit
 
 enum Paster {
+    // What has keyboard focus, as Accessibility reports it. Only a clearly non-text control (a list row, a
+    // button) counts as "nowhere to paste": apps built on web views often report a bare window or group even
+    // when the cursor is in a text box, and for those the paste still goes ahead.
+    static func focusIsClearlyNotText() -> (Bool, String) {
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return (false, "no focused element") }
+        let element = focused as! AXUIElement
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+        let name = role as? String ?? "unknown"
+        var settable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue {
+            return (false, name + " (editable)")
+        }
+        return (nonTextRoles.contains(name), name)
+    }
+
+    private static let nonTextRoles: Set<String> = [
+        "AXButton", "AXRow", "AXOutline", "AXTable", "AXList", "AXCell", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+        "AXMenuButton", "AXSlider", "AXImage", "AXStaticText", "AXLink", "AXTabGroup", "AXToolbar", "AXDisclosureTriangle",
+        "AXMenuItem", "AXMenuBarItem", "AXIncrementor", "AXColorWell", "AXSegmentedControl",
+    ]
+
     static func paste(_ text: String) {
         let pasteboard = NSPasteboard.general
         let saved: [NSPasteboardItem] = pasteboard.pasteboardItems?.map { item in

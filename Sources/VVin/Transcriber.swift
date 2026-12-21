@@ -32,11 +32,13 @@ final class Transcriber {
         // Whisper's own probability for each word piece it wrote: the average, and the pieces it was least sure of.
         let confidence: Float?
         let unsureWords: [String]
+        // Written out again as Polish after a switch to Polish partway.
+        let switchedLanguage: Bool
     }
 
     // `recentLanguage` is the language of a dictation from the last few minutes, used when this one is too short
     // to tell.
-    func transcribe(_ recorded: [Float], recentLanguage: String? = nil) -> Transcription {
+    func transcribe(_ recorded: [Float], recentLanguage: String? = nil, forcing forced: String? = nil) -> Transcription {
         let samples = Self.louder(recorded)
         // Whisper refuses clips under a second, so short taps like "Yes." get trailing silence.
         let minimumSamples = 16_000 + 1_600
@@ -56,11 +58,15 @@ final class Transcriber {
         params.vad_params = Self.vadParams
         params.vad = true
 
-        let (chosen, scores) = language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
         // Without a punctuated example, Whisper can drop all capitals and punctuation for the rest of a long
         // dictation. Carrying the prompt into every 30-second window keeps each one punctuated. The prompts are
         // spoken-style, repetitions included, so Whisper keeps his repetitions and word order instead of
         // tidying them like subtitles.
+        var (chosen, scores) = language(of: samples, padded: padded, recentLanguage: recentLanguage, threads: params.n_threads)
+        if let forced {
+            chosen = forced
+            scores = [:]
+        }
         let prompt = Self.prompts[chosen]!
         params.carry_initial_prompt = true
         let status: Int32 = chosen.withCString { language in
@@ -77,7 +83,7 @@ final class Transcriber {
         let (confidence, unsure) = status == 0 ? tokenConfidence() : (nil, [])
         return Transcription(
             text: TextCleanup.clean(raw), raw: raw, language: chosen, languageScores: scores, engineStatus: status,
-            confidence: confidence, unsureWords: unsure
+            confidence: confidence, unsureWords: unsure, switchedLanguage: forced != nil
         )
     }
 
@@ -143,6 +149,23 @@ final class Transcriber {
         best = scores.max { $0.value < $1.value }!
         if best.value < 0.3, let recentLanguage { return (recentLanguage, scores) }
         return (best.key, scores)
+    }
+
+    // Whisper takes the language from the start, and a dictation that switched to Polish partway came out with
+    // the Polish part translated into English. Each six-second stretch of speech after the first is scored on its
+    // own, at most four of them spread over the dictation, since each costs about a third of a second. On his
+    // history this caught the one switch to Polish and none of 40 long English dictations.
+    func switchedToPolish(_ recorded: [Float], from chosen: String) -> Bool {
+        guard chosen == "en", Double(recorded.count) / 16_000 >= 10 else { return false }
+        let speech = speechOnly(Self.louder(recorded))
+        let stretch = 6 * 16_000
+        let starts = Array(stride(from: stretch, to: speech.count - 2 * 16_000, by: stretch))
+        guard !starts.isEmpty else { return false }
+        let picked = Set((0..<min(4, starts.count)).map { starts[$0 * starts.count / min(4, starts.count)] })
+        let threads = Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        return picked.sorted().contains { start in
+            languageScores(in: Array(speech[start..<min(start + stretch, speech.count)]), threads: threads)["pl"]! > 0.9
+        }
     }
 
     private func speechOnly(_ samples: [Float]) -> [Float] {

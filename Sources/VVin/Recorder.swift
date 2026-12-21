@@ -18,6 +18,8 @@ final class Recorder {
     private var samples: [Float] = []
     private var silencedSamples = 0
     private var restarts = 0
+    private var lastAudio = Date()
+    private var watchdog: Timer?
 
     // The first `silencing` seconds are recorded as silence, so the start sound doesn't reach Whisper. Tested on
     // his recordings: speech never starts that early, while a loud start sound changed the first word of 3 in 7.
@@ -49,42 +51,64 @@ final class Recorder {
               let converter = AVAudioConverter(from: inputFormat, to: whisperFormat) else { throw Failure.noMicrophone }
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [unowned self] buffer, _ in
             let chunk = convert(buffer, with: converter)
-            lock.withLock { samples.append(contentsOf: chunk) }
+            lock.withLock {
+                samples.append(contentsOf: chunk)
+                lastAudio = Date()
+            }
             reportLevels(of: chunk)
         }
         // Plugging in or taking off headphones, or a Bluetooth headset switching to its microphone mode, stops the
         // engine without a word. Recording carries on in a new engine on the new devices.
         deviceObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [unowned self] _ in
-            guard self.engine != nil else { return }
-            stopEngine()
-            // If every new engine set off another change, this would restart forever.
-            restarts += 1
-            guard restarts <= 5 else {
-                onDeviceChange?(Failure.noMicrophone)
-                return
-            }
-            do {
-                try startEngine()
-                onDeviceChange?(nil)
-            } catch {
-                onDeviceChange?(error)
-            }
+            restartEngine()
         }
+        lock.withLock { lastAudio = Date() }
+        // Switching off Bluetooth headphones mid-dictation stopped the audio without any change notice, and the
+        // rest of the dictation was lost. Audio that stops coming is treated as a device change too.
+        let watchdog = Timer(timeInterval: 0.5, repeats: true) { [unowned self] _ in
+            guard Date().timeIntervalSince(lock.withLock { lastAudio }) > 2 else { return }
+            EventLog.write("no audio for 2 s, reopening the microphone")
+            restartEngine()
+        }
+        RunLoop.main.add(watchdog, forMode: .common)
+        self.watchdog = watchdog
         engine.prepare()
         do {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
-            deviceObserver = nil
+            stopWatching()
             throw error
         }
         self.engine = engine
     }
 
-    private func stopEngine() {
+    private func restartEngine() {
+        guard self.engine != nil else { return }
+        stopEngine()
+        // If every new engine set off another change, this would restart forever.
+        restarts += 1
+        guard restarts <= 5 else {
+            onDeviceChange?(Failure.noMicrophone)
+            return
+        }
+        do {
+            try startEngine()
+            onDeviceChange?(nil)
+        } catch {
+            onDeviceChange?(error)
+        }
+    }
+
+    private func stopWatching() {
         if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
         deviceObserver = nil
+        watchdog?.invalidate()
+        watchdog = nil
+    }
+
+    private func stopEngine() {
+        stopWatching()
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
