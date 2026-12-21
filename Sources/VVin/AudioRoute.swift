@@ -34,7 +34,7 @@ enum AudioRoute {
         property(device, kAudioDevicePropertyNominalSampleRate, Float64(0))
     }
 
-    private static func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ fallback: T) -> T {
+    private static func property<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ fallback: T) -> T {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var value = fallback
         var size = UInt32(MemoryLayout<T>.size)
