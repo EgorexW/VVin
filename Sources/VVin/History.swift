@@ -49,7 +49,10 @@ enum History {
     }()
 
     static func add(_ dictation: Dictation, then: @escaping () -> Void = {}) {
-        guard !dictation.result.text.isEmpty else { return }
+        // A dictation that came out empty is kept too, with its recording, when it lasted long enough to have held
+        // speech: two of his came out empty on 2026-12-21 and there was nothing left to find out why. Shorter
+        // ones are usually a mistaken tap.
+        guard !dictation.result.text.isEmpty || dictation.samples.count >= Int(whisperFormat.sampleRate) else { return }
         queue.async {
             try! FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
             let stamp = DateFormatter()

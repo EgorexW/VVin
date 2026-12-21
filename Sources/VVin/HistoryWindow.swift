@@ -190,7 +190,9 @@ private final class EntryCell: NSTableCellView {
         if let app = entry.app { parts.append(app) }
         parts.append(String(format: "%.0f s", entry.audioSeconds.rounded(.up)))
         meta.stringValue = parts.joined(separator: " · ")
-        body.stringValue = entry.text
-        toolTip = entry.text
+        body.stringValue = entry.text.isEmpty ? "Nothing heard" : entry.text
+        // Rows are reused, so the colour is set either way.
+        body.textColor = entry.text.isEmpty ? .tertiaryLabelColor : .labelColor
+        toolTip = entry.text.isEmpty ? nil : entry.text
     }
 }
