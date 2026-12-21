@@ -30,7 +30,16 @@ cp -f $work/AppIcon.icns $bridge/run.pl $app/Contents/Resources/
 cp -f $work/libMediaRemoteAdapter.dylib $app/Contents/Frameworks/
 cp -f .build/release/VVin $app/Contents/MacOS/
 rsync -a --delete Vendor/whisper.xcframework/macos-arm64_x86_64/whisper.framework $app/Contents/Frameworks/
-codesign --force --deep --sign - $app
+# An ad-hoc signature changes with every build, and macOS then treats each build as a new app whose Accessibility
+# and Microphone permission has to be removed and granted again. A local certificate keeps the identity stable;
+# make one with ./make-signing-cert.sh. Without it the build is signed ad hoc.
+identity="VVin Local Signing"
+if security find-identity -p codesigning | grep -q "\"$identity\""; then
+    codesign --force --deep --sign "$identity" $app
+else
+    echo "No \"$identity\" certificate, signing ad hoc: permissions will need granting again after this build"
+    codesign --force --deep --sign - $app
+fi
 rm -rf $work
 echo "Built $PWD/$app"
 
