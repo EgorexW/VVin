@@ -7,6 +7,7 @@ enum Paths {
     static let model = models.appendingPathComponent("ggml-large-v3-turbo-q5_0.bin").path
     static let vadModel = models.appendingPathComponent("ggml-silero-v5.1.2.bin").path
     static let modelName = "Whisper Large v3 Turbo"
+    static let dictionary = support.appendingPathComponent("Dictionary.txt")
 }
 
 func memoryFootprintMB() -> Double {

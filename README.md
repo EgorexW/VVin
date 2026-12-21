@@ -10,6 +10,8 @@ The microphone is only open while you dictate, so Bluetooth headphones switch to
 
 VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs. A dictation is written out in one language, so one that starts in English and switches to Polish comes out with the Polish part in English; VVin notices afterwards, writes it out again a part at a time in each part's own language, and ⌘⇧V then pastes that version.
 
+Words Whisper keeps getting wrong in English, like names or terms from a game, can go in Dictionary.txt in VVin's folder in Application Support, one per line. Whisper then prefers them over common words that sound alike.
+
 ⌘Esc cancels a dictation and ⌘⇧V pastes the last one again. Pasting goes through the clipboard, which is put back afterwards, and clipboard history apps are told to skip the dictated text.
 
 The menu bar icon opens a menu that says what VVin is doing, which model it runs and how much memory it uses.

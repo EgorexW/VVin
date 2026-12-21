@@ -36,6 +36,18 @@ final class Transcriber {
         let switchedLanguage: Bool
     }
 
+    // Words from Dictionary.txt, one per line, given to Whisper as a hint so it prefers them over common words
+    // that sound alike. Tested on his dictations: "court" stopped coming out as "code", nothing else changed but
+    // punctuation. English only: the same words in the Polish prompt garbled Polish dictations. Read on every
+    // dictation, so an edit counts straight away.
+    private static func dictionaryHint() -> String {
+        guard let text = try? String(contentsOf: Paths.dictionary, encoding: .utf8) else { return "" }
+        let words = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        guard !words.isEmpty else { return "" }
+        // Whisper keeps only the last 224 tokens of a prompt, so a long list would push out the spoken example.
+        return " " + words.prefix(40).joined(separator: ", ") + "."
+    }
+
     // `recentLanguage` is the language of a dictation from the last few minutes, used when this one is too short
     // to tell.
     func transcribe(_ recorded: [Float], recentLanguage: String? = nil, forcing forced: String? = nil) -> Transcription {
@@ -67,7 +79,7 @@ final class Transcriber {
             chosen = forced
             scores = [:]
         }
-        let prompt = Self.prompts[chosen]!
+        let prompt = Self.prompts[chosen]! + (chosen == "en" ? Self.dictionaryHint() : "")
         params.carry_initial_prompt = true
         let status: Int32 = chosen.withCString { language in
             vadModelPath.withCString { vadPath in
