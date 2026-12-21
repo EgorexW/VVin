@@ -168,16 +168,56 @@ final class Transcriber {
         }
     }
 
-    private func speechOnly(_ samples: [Float]) -> [Float] {
-        guard let segments = samples.withUnsafeBufferPointer({ whisper_vad_segments_from_samples(vad, Self.vadParams, $0.baseAddress, Int32($0.count)) }) else { return samples }
+    // Written out again a part at a time, each in its own language. Forcing one language on all of it doesn't
+    // work: Polish forced on his English dictations turned 11 of 40 into Polish nonsense. The speech is cut only
+    // between phrases, into parts of at least six seconds; a part Whisper isn't sure about keeps the language
+    // before it.
+    // `stop` is asked between parts; a new dictation shouldn't wait behind a fix of the last one.
+    func transcribeByLanguage(_ recorded: [Float], stop: () -> Bool = { false }) -> Transcription? {
+        let samples = Self.louder(recorded)
+        let threads = Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        var parts: [(language: String, audio: [Float])] = []
+        var current: [Float] = []
+        let pause = [Float](repeating: 0, count: 3_200)
+        func close() {
+            guard !current.isEmpty else { return }
+            let scores = languageScores(in: current, threads: threads)
+            let best = scores.max { $0.value < $1.value }!
+            let language = best.value >= 0.6 ? best.key : parts.last?.language ?? best.key
+            if parts.last?.language == language { parts[parts.count - 1].audio += pause + current } else { parts.append((language, current)) }
+            current = []
+        }
+        for range in speechRanges(samples) {
+            current += (current.isEmpty ? [] : pause) + samples[range]
+            if current.count >= 6 * 16_000 { close() }
+        }
+        close()
+        guard parts.count > 1 else { return nil }
+        var written: [Transcription] = []
+        for part in parts {
+            guard !stop() else { return nil }
+            written.append(transcribe(part.audio, forcing: part.language))
+        }
+        let text = written.map(\.text).filter { !$0.isEmpty }.joined(separator: " ")
+        return Transcription(
+            text: text, raw: written.map(\.raw).joined(separator: " "), language: parts.map(\.language).joined(separator: "+"), languageScores: [:],
+            engineStatus: written.map(\.engineStatus).first { $0 != 0 } ?? 0, confidence: nil, unsureWords: [], switchedLanguage: true
+        )
+    }
+
+    private func speechRanges(_ samples: [Float]) -> [Range<Int>] {
+        guard let segments = samples.withUnsafeBufferPointer({ whisper_vad_segments_from_samples(vad, Self.vadParams, $0.baseAddress, Int32($0.count)) }) else { return [] }
         defer { whisper_vad_free_segments(segments) }
-        var speech: [Float] = []
-        for i in 0..<whisper_vad_segments_n_segments(segments) {
+        return (0..<whisper_vad_segments_n_segments(segments)).compactMap { i in
             // Segment times are in hundredths of a second.
             let start = Int(whisper_vad_segments_get_segment_t0(segments, i) * 160)
             let end = min(samples.count, Int(whisper_vad_segments_get_segment_t1(segments, i) * 160))
-            if start < end { speech += samples[start..<end] }
+            return start < end ? start..<end : nil
         }
+    }
+
+    private func speechOnly(_ samples: [Float]) -> [Float] {
+        let speech = speechRanges(samples).reduce(into: [Float]()) { $0 += samples[$1] }
         guard !speech.isEmpty else { return samples }
         return speech.count < 17_600 ? speech + [Float](repeating: 0, count: 17_600 - speech.count) : speech
     }

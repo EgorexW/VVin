@@ -29,8 +29,8 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--transcribe" {
         let result = transcriber.transcribe(samples)
         print(String(format: "\n%@ (%.1fs audio, %@, transcribed in %.2fs, memory %.0f MB):\n%@", path, Double(samples.count) / 16_000, result.language + (result.switchedLanguage ? " after a switch" : ""), Date().timeIntervalSince(clock), memoryFootprintMB(), result.text))
         let checked = Date()
-        if transcriber.switchedToPolish(samples, from: result.language) {
-            print(String(format: "switched to Polish partway (checked in %.2fs), as Polish:\n%@", Date().timeIntervalSince(checked), transcriber.transcribe(samples, forcing: "pl").text))
+        if transcriber.switchedToPolish(samples, from: result.language), let fixed = transcriber.transcribeByLanguage(samples) {
+            print(String(format: "switched language partway (checked in %.2fs), as %@:\n%@", Date().timeIntervalSince(checked), fixed.language, fixed.text))
         } else if result.language == "en" {
             print(String(format: "no switch (checked in %.2fs)", Date().timeIntervalSince(checked)))
         }

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import os
 import ServiceManagement
 
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -12,6 +13,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recordingStartedAt = Date()
     private var recordingTargetApp: String?
     private var recordingMicrophone: String?
+    // Read from the transcription queue, so behind a lock.
+    private let recordingsStarted = OSAllocatedUnfairLock(initialState: 0)
     private var lastDictation: Dictation?
     private var issue: String? { didSet { updateIcon() } }
     private var modelReady = false
@@ -162,6 +165,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         recordingStartedAt = Date()
+        recordingsStarted.withLock { $0 += 1 }
         recordingTargetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         recordingMicrophone = AVCaptureDevice.default(for: .audio)?.localizedName
         state = .recording
@@ -219,11 +223,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // what was pasted, which he may already have edited.
     private func fixIfSwitchedToPolish(_ dictation: Dictation) {
         let id = dictationID
+        let started = recordingsStarted.withLock { $0 }
         transcriptionQueue.async { [unowned self] in
             guard transcriber.switchedToPolish(dictation.samples, from: dictation.result.language) else { return }
-            let fixed = transcriber.transcribe(dictation.samples, forcing: "pl")
+            guard let fixed = transcriber.transcribeByLanguage(dictation.samples, stop: { [unowned self] in self.recordingsStarted.withLock { $0 } != started }) else { return }
             DispatchQueue.main.async { [unowned self] in
-                EventLog.write("switched to Polish partway, written out again as Polish")
+                EventLog.write("switched language partway, written out again as \(fixed.language)")
                 guard id == dictationID, lastDictation?.recordedAt == dictation.recordedAt, !fixed.text.isEmpty else { return }
                 lastDictation = Dictation(
                     samples: dictation.samples, result: fixed, recordedAt: dictation.recordedAt, transcriptionSeconds: dictation.transcriptionSeconds,
@@ -231,7 +236,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     microphone: dictation.microphone
                 )
                 guard state == .idle else { return }
-                overlay.showResult(icon: nil, text: "Switched to Polish, ⌘⇧V pastes it fixed", seconds: 3)
+                overlay.showResult(icon: nil, text: "Language switched, ⌘⇧V pastes it fixed", seconds: 3)
             }
         }
     }

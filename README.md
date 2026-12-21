@@ -8,7 +8,7 @@ Tap the mic key (F5) to start and tap it again to stop, or hold it while you tal
 
 The microphone is only open while you dictate, so Bluetooth headphones switch to their call mode for the dictation and go back to full quality right after; paused music waits until they have. Quiet speech is turned up before Whisper hears it.
 
-VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs. A dictation is written out in one language, so one that starts in English and switches to Polish comes out with the Polish part in English; VVin notices afterwards, and ⌘⇧V then pastes it written out as Polish.
+VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs. A dictation is written out in one language, so one that starts in English and switches to Polish comes out with the Polish part in English; VVin notices afterwards, writes it out again a part at a time in each part's own language, and ⌘⇧V then pastes that version.
 
 ⌘Esc cancels a dictation and ⌘⇧V pastes the last one again. Pasting goes through the clipboard, which is put back afterwards, and clipboard history apps are told to skip the dictated text.
 
