@@ -10,6 +10,7 @@ struct Dictation {
     let targetApp: String?
     let whileDictating: String
     let playing: String?
+    let microphone: String?
     var levels: AudioLevels? { AudioLevels(samples) }
 }
 
@@ -58,6 +59,7 @@ enum Feedback {
         let unsureWords: [String]
         let backgroundDB: Double?
         let speechDB: Double?
+        let microphone: String?
     }
 
     static func save(_ kind: Kind, note: String, dictation: Dictation?) {
@@ -84,7 +86,8 @@ enum Feedback {
                 confidence: $0.result.confidence,
                 unsureWords: $0.result.unsureWords,
                 backgroundDB: $0.levels?.backgroundDB,
-                speechDB: $0.levels?.speechDB
+                speechDB: $0.levels?.speechDB,
+                microphone: $0.microphone
             )
         })
         let encoder = JSONEncoder()

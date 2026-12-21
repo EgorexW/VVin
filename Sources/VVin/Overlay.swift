@@ -4,6 +4,7 @@ import AppKit
 final class Overlay {
     private let panel: NSPanel
     private var isShown = false
+    private var resultToken = 0
     private let pill = PillView(frame: NSRect(x: 0, y: 0, width: 88, height: 30))
 
     init() {
@@ -21,11 +22,14 @@ final class Overlay {
         material.wantsLayer = true
         material.layer!.cornerRadius = pill.frame.height / 2
         material.layer!.masksToBounds = true
+        // Like the system's volume overlay, the pill stays dark in light mode too, so its text is light.
+        material.appearance = NSAppearance(named: .darkAqua)
         material.addSubview(pill)
         panel.contentView = material
     }
 
     func show(_ mode: PillView.Mode) {
+        resultToken += 1
         pill.mode = mode
         guard !isShown else { return }
         isShown = true
@@ -59,10 +63,24 @@ final class Overlay {
     func push(level rms: Float) {
         pill.push(level: rms)
     }
+
+    // A second's note of what happened to the dictation: the icon of the app the text was pasted into, or that
+    // nothing was heard. Moving between windows while talking, he can't otherwise tell where the text went.
+    func showResult(icon: NSImage?, text: String) {
+        show(.result)
+        pill.result = (icon, text)
+        let token = resultToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [self] in
+            guard token == resultToken else { return }
+            hide()
+        }
+    }
 }
 
 final class PillView: NSView {
-    enum Mode { case hidden, listening, working }
+    enum Mode { case hidden, listening, working, result }
+
+    var result: (icon: NSImage?, text: String) = (nil, "") { didSet { needsDisplay = true } }
 
     var mode = Mode.hidden {
         didSet {
@@ -109,7 +127,7 @@ final class PillView: NSView {
                 // A soft highlight sweeping back and forth across resting bars.
                 let sweep = (sin(time * 3.2) * 0.5 + 0.5) * Double(Self.barCount - 1)
                 target = CGFloat(0.12 + 0.45 * exp(-pow(Double(index) - sweep, 2) / 3.5))
-            case .hidden:
+            case .hidden, .result:
                 target = 0
             }
             shown[index] += (target - shown[index]) * (target > shown[index] ? 0.45 : 0.18)
@@ -119,6 +137,10 @@ final class PillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard mode != .hidden else { return }
+        if mode == .result {
+            drawResult()
+            return
+        }
         let width: CGFloat = 2.5, gap: CGFloat = 2.5
         let total = CGFloat(Self.barCount) * width + CGFloat(Self.barCount - 1) * gap
         let bars = NSBezierPath()
@@ -129,5 +151,18 @@ final class PillView: NSView {
         }
         Style.violet.withAlphaComponent(mode == .working ? 0.75 : 1).setFill()
         bars.fill()
+    }
+
+    private func drawResult() {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor]
+        let text = NSAttributedString(string: result.text, attributes: attributes)
+        let iconSide: CGFloat = 16, spacing: CGFloat = 5
+        let iconWidth = result.icon == nil ? 0 : iconSide + spacing
+        var x = bounds.midX - (iconWidth + text.size().width) / 2
+        if let icon = result.icon {
+            icon.draw(in: NSRect(x: x, y: bounds.midY - iconSide / 2, width: iconSide, height: iconSide))
+            x += iconWidth
+        }
+        text.draw(at: NSPoint(x: x, y: bounds.midY - text.size().height / 2))
     }
 }

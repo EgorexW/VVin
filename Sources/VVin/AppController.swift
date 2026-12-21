@@ -11,6 +11,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pressStartedAt: Date?
     private var recordingStartedAt = Date()
     private var recordingTargetApp: String?
+    private var recordingMicrophone: String?
     private var lastDictation: Dictation?
     private var issue: String? { didSet { updateIcon() } }
     private var modelReady = false
@@ -148,19 +149,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         Chime.start()
+        // Shown before the microphone opens, since a Bluetooth headset can take a moment to switch to it.
+        overlay.show(.listening)
         quieter.begin()
         do {
             try recorder.start(silencing: Chime.duration)
         } catch {
             quieter.end()
+            overlay.hide()
             raise("Couldn't start recording: \(error.localizedDescription)")
             return
         }
         recordingStartedAt = Date()
         recordingTargetApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        recordingMicrophone = AVCaptureDevice.default(for: .audio)?.localizedName
         state = .recording
-        overlay.show(.listening)
-        EventLog.write("recording started in \(recordingTargetApp ?? "unknown app")")
+        EventLog.write("recording started in \(recordingTargetApp ?? "unknown app") with \(recordingMicrophone ?? "unknown microphone")")
     }
 
     private func finishRecording(heldKey: Bool) {
@@ -174,6 +178,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let targetApp = recordingTargetApp
         let whileDictating = quieter.lastAction
         let playing = quieter.playing
+        let microphone = recordingMicrophone
         let id = dictationID
         let recentLanguage = lastDictation.flatMap { Date().timeIntervalSince($0.recordedAt) < 600 ? $0.result.language : nil }
         transcriptionQueue.async { [unowned self] in
@@ -181,16 +186,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let result = transcriber.transcribe(samples, recentLanguage: recentLanguage)
             let dictation = Dictation(
                 samples: samples, result: result, recordedAt: recordedAt, transcriptionSeconds: Date().timeIntervalSince(started),
-                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating, playing: playing
+                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating, playing: playing, microphone: microphone
             )
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation
                 EventLog.write(String(format: "transcribed in %.1f s, %d characters%@", dictation.transcriptionSeconds, result.text.count, id == dictationID ? "" : ", cancelled so not pasted"))
                 guard id == dictationID else { return }
                 History.add(dictation) { HistoryWindow.reloadIfOpen() }
-                overlay.hide()
                 state = .idle
-                if !result.text.isEmpty { Paster.paste(result.text + " ") }
+                if result.text.isEmpty {
+                    overlay.showResult(icon: nil, text: "Nothing heard")
+                } else {
+                    Paster.paste(result.text + " ")
+                    overlay.showResult(icon: NSWorkspace.shared.frontmostApplication?.icon, text: "Pasted")
+                }
                 if result.engineStatus != 0 { raise("Speech engine failed (code \(result.engineStatus))") }
                 if Self.isSlow(dictation) { raise("Transcription was unusually slow") }
             }

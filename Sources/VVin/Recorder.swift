@@ -7,18 +7,62 @@ final class Recorder {
     // Called after the audio devices change mid-recording, with the error if recording couldn't go on.
     var onDeviceChange: ((Error?) -> Void)?
 
-    private let engine = AVAudioEngine()
+    enum Failure: LocalizedError {
+        case noMicrophone
+        var errorDescription: String? { "No microphone is available" }
+    }
+
+    private var engine: AVAudioEngine?
+    private var deviceObserver: NSObjectProtocol?
     private let lock = NSLock()
     private var samples: [Float] = []
-    private var recording = false
     private var silencedSamples = 0
+    private var restarts = 0
 
-    init() {
-        // Plugging in headphones or switching the output stops the engine without a word, which left a dictation
-        // silently recording nothing. Restarting it on the new devices keeps what was already recorded.
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [unowned self] _ in
-            guard recording else { return }
-            engine.inputNode.removeTap(onBus: 0)
+    // The first `silencing` seconds are recorded as silence, so the start sound doesn't reach Whisper. Tested on
+    // his recordings: speech never starts that early, while a loud start sound changed the first word of 3 in 7.
+    func start(silencing: TimeInterval) throws {
+        silencedSamples = Int(silencing * whisperFormat.sampleRate)
+        lock.withLock { samples.removeAll(keepingCapacity: true) }
+        restarts = 0
+        try startEngine()
+    }
+
+    func stop() -> [Float] {
+        stopEngine()
+        var recorded = lock.withLock { samples }
+        for i in 0..<min(silencedSamples, recorded.count) { recorded[i] = 0 }
+        return recorded
+    }
+
+    // A new engine for every recording, dropped when it ends. One kept engine went stale when headphones came or
+    // went between dictations, and every later start failed until VVin was restarted. A fresh one always opens the
+    // current microphone, and between dictations no microphone is held open, so Bluetooth headphones can go back
+    // to their high-quality mode.
+    private func startEngine() throws {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        // A format with no sample rate or channels makes installTap throw an Objective-C exception, which Swift
+        // can't catch.
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let converter = AVAudioConverter(from: inputFormat, to: whisperFormat) else { throw Failure.noMicrophone }
+        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [unowned self] buffer, _ in
+            let chunk = convert(buffer, with: converter)
+            lock.withLock { samples.append(contentsOf: chunk) }
+            reportLevels(of: chunk)
+        }
+        // Plugging in or taking off headphones, or a Bluetooth headset switching to its microphone mode, stops the
+        // engine without a word. Recording carries on in a new engine on the new devices.
+        deviceObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [unowned self] _ in
+            guard self.engine != nil else { return }
+            stopEngine()
+            // If every new engine set off another change, this would restart forever.
+            restarts += 1
+            guard restarts <= 5 else {
+                onDeviceChange?(Failure.noMicrophone)
+                return
+            }
             do {
                 try startEngine()
                 onDeviceChange?(nil)
@@ -26,44 +70,35 @@ final class Recorder {
                 onDeviceChange?(error)
             }
         }
-    }
-
-    // The first `silencing` seconds are recorded as silence, so the start sound doesn't reach Whisper. Tested on
-    // his recordings: speech never starts that early, while a loud start sound changed the first word of 3 in 7.
-    func start(silencing: TimeInterval) throws {
-        silencedSamples = Int(silencing * whisperFormat.sampleRate)
-        lock.withLock { samples.removeAll(keepingCapacity: true) }
-        try startEngine()
-        recording = true
-    }
-
-    private func startEngine() throws {
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        let converter = AVAudioConverter(from: inputFormat, to: whisperFormat)!
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [unowned self] buffer, _ in
-            let chunk = convert(buffer, with: converter)
-            lock.withLock { samples.append(contentsOf: chunk) }
-            let rms = sqrt(chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1)))
-            DispatchQueue.main.async { self.onLevel?(rms) }
-        }
         engine.prepare()
         do {
             try engine.start()
         } catch {
-            // A tap left installed makes the next installTap abort the app.
             input.removeTap(onBus: 0)
+            if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
+            deviceObserver = nil
             throw error
         }
+        self.engine = engine
     }
 
-    func stop() -> [Float] {
-        recording = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        var recorded = lock.withLock { samples }
-        for i in 0..<min(silencedSamples, recorded.count) { recorded[i] = 0 }
-        return recorded
+    private func stopEngine() {
+        if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
+        deviceObserver = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
+    // Microphones deliver audio in blocks of up to a quarter second (Bluetooth headsets the longest), which made
+    // the waveform lag. Each block is split into 50 ms levels, handed out at the pace they were spoken.
+    private func reportLevels(of chunk: [Float]) {
+        let slice = Int(whisperFormat.sampleRate * 0.05)
+        for (index, start) in stride(from: 0, to: chunk.count, by: slice).enumerated() {
+            let part = chunk[start..<min(start + slice, chunk.count)]
+            let rms = sqrt(part.reduce(0) { $0 + $1 * $1 } / Float(part.count))
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.05) { [weak self] in self?.onLevel?(rms) }
+        }
     }
 }
 

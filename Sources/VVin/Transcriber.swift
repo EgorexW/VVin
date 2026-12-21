@@ -36,7 +36,8 @@ final class Transcriber {
 
     // `recentLanguage` is the language of a dictation from the last few minutes, used when this one is too short
     // to tell.
-    func transcribe(_ samples: [Float], recentLanguage: String? = nil) -> Transcription {
+    func transcribe(_ recorded: [Float], recentLanguage: String? = nil) -> Transcription {
+        let samples = Self.louder(recorded)
         // Whisper refuses clips under a second, so short taps like "Yes." get trailing silence.
         let minimumSamples = 16_000 + 1_600
         let padded = samples.count < minimumSamples ? samples + [Float](repeating: 0, count: minimumSamples - samples.count) : samples
@@ -104,6 +105,20 @@ final class Transcriber {
         "en": "So, so listen. I think, I think we'll do it like this.",
         "pl": "No i, no i słuchaj. Ja myślę, że, że zrobimy to tak.",
     ]
+
+    // Whisper misheard quiet speech: a dictation 10 dB under his usual level came out garbled, and the same audio
+    // raised 20 dB came out right. The voice (its loudest tenth of 20 ms frames) is brought up to a steady level,
+    // never turned down, by at most 30 dB, and never so far that the peaks clip.
+    private static let speechTargetDB = -22.0
+
+    static func louder(_ samples: [Float]) -> [Float] {
+        guard let levels = AudioLevels(samples) else { return samples }
+        let peak = samples.reduce(0) { max($0, abs($1)) }
+        guard peak > 0 else { return samples }
+        let wanted = min(speechTargetDB - levels.speechDB, 30)
+        let gain = Float(min(pow(10, wanted / 20), 0.95 / Double(peak)))
+        return gain > 1 ? samples.map { $0 * gain } : samples
+    }
 
     private static let vadParams: whisper_vad_params = {
         var params = whisper_vad_default_params()

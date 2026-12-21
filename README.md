@@ -4,7 +4,9 @@ Vibecoded Voice Ink: dictation for the Mac in English and Polish. You talk, and 
 
 ## Dictating
 
-Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out.
+Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out. Then for a second it shows the icon of the app the text went into, or says nothing was heard.
+
+The microphone is only open while you dictate, so Bluetooth headphones switch to their call mode for the dictation and go back to full quality right after. Quiet speech is turned up before Whisper hears it.
 
 VVin works out whether you're speaking English or Polish, leaves out "um" and "uh", adds punctuation and breaks long dictations into paragraphs.
 
