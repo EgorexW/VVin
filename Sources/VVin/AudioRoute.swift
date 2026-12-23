@@ -7,13 +7,16 @@ enum AudioRoute {
     // plays in call quality. The output's sample rate shows when it's back.
     static func whenOutputAtFullQuality(_ then: @escaping () -> Void) {
         let started = Date()
-        func check() {
+        func waiting() -> Bool {
             let device = defaultOutputDevice()
-            let waited = Date().timeIntervalSince(started)
-            guard isBluetooth(device), sampleRate(device) < 44_100, waited < 4 else {
-                if waited > 0 { EventLog.write(String(format: "headphones back to full quality after %.1f s", waited)) }
+            return isBluetooth(device) && sampleRate(device) < 44_100 && Date().timeIntervalSince(started) < 4
+        }
+        guard waiting() else { return then() }
+        func check() {
+            guard waiting() else {
+                EventLog.write(String(format: "headphones back to full quality after %.1f s", Date().timeIntervalSince(started)))
                 // The switch is heard a moment after the rate changes.
-                DispatchQueue.main.asyncAfter(deadline: .now() + (waited > 0 ? 0.3 : 0), execute: then)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: then)
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: check)
