@@ -46,6 +46,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let dismissItem = NSMenuItem(title: "Dismiss Warning", action: #selector(dismissIssue), keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "History…", action: #selector(showHistory), keyEquivalent: "")
     private let pasteLastItem = NSMenuItem(title: "Paste Last Dictation", action: #selector(pasteLastFromMenu), keyEquivalent: "v")
+    // Mostly there to show ⇧F5; the key itself is handled by the tap, as the menu is closed while dictating.
+    private let noteItem = NSMenuItem(title: "Dictate a Note", action: #selector(noteFromMenu), keyEquivalent: String(UnicodeScalar(NSF5FunctionKey)!))
     private let discardNotesItem = NSMenuItem(title: "Discard Notes", action: #selector(discardNotes), keyEquivalent: "")
     private let modeItems: [(Quieter.Mode, NSMenuItem)] = [
         (.pause, NSMenuItem(title: "Pause Media", action: #selector(chooseMode), keyEquivalent: "")),
@@ -302,9 +304,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         pasteLastItem.keyEquivalentModifierMask = [.command, .shift]
         cancelItem.keyEquivalentModifierMask = [.command]
+        noteItem.keyEquivalentModifierMask = [.shift]
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (pasteLastItem, "doc.on.clipboard"), (discardNotesItem, "trash"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
+            (noteItem, "note.text.badge.plus"), (pasteLastItem, "doc.on.clipboard"), (discardNotesItem, "trash"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
             (feedbackItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
@@ -317,7 +320,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
-            cancelItem, pasteLastItem, discardNotesItem, .separator(),
+            noteItem, cancelItem, pasteLastItem, discardNotesItem, .separator(),
             // Straight in the menu rather than a submenu, so the current mode shows as soon as the menu opens.
             .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, .separator(),
             feedbackItem, .separator(),
@@ -338,6 +341,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         discardNotesItem.isHidden = notes == 0
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
         cancelItem.isEnabled = state != .idle
+        noteItem.title = state == .recording ? "Keep as a Note" : "Dictate a Note"
+        noteItem.isEnabled = state != .transcribing
 
         let status = if let attention { attention } else {
             switch state {
@@ -385,6 +390,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pasteLastFromMenu() {
         _ = pasteLast()
+    }
+
+    @objc private func noteFromMenu() {
+        dictationKey(isDown: true, asNote: true)
+        pressStartedAt = nil
     }
 
     @objc private func discardNotes() {
