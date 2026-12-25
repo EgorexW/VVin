@@ -1,13 +1,13 @@
 import AppKit
 
-// One keyboard tap for all three shortcuts. ⌘Esc and ⌘⇧V are only swallowed when they did something,
+// One keyboard tap for all the shortcuts. ⌘Esc and ⌘⇧V are only swallowed when they did something,
 // so they keep working everywhere else.
 final class Hotkeys {
     static let dictationKey: Int64 = 96  // F5, which the MacBook mic key is remapped to
     private static let escapeKey: Int64 = 53
     private static let vKey: Int64 = 9
 
-    var onDictationKey: (_ isDown: Bool) -> Void = { _ in }
+    var onDictationKey: (_ isDown: Bool, _ asNote: Bool) -> Void = { _, _ in }
     var onEscape: () -> Bool = { false }
     var onPasteLast: () -> Bool = { false }
 
@@ -40,8 +40,9 @@ final class Hotkeys {
 
         switch key {
         // A release counts whatever modifiers are held by then, or push-to-talk would stay on after a stray ⌘.
-        case Self.dictationKey where modifiers.isEmpty || !isDown:
-            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onDictationKey(isDown) }
+        // ⇧ with the key keeps the dictation as a note instead of pasting it.
+        case Self.dictationKey where modifiers.isEmpty || modifiers == .maskShift || !isDown:
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onDictationKey(isDown, modifiers == .maskShift) }
             return nil
         case Self.escapeKey where isDown && modifiers == .maskCommand:
             if onEscape() { return nil }

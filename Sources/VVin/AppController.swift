@@ -13,6 +13,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recordingStartedAt = Date()
     private var recordingTargetApp: String?
     private var recordingMicrophone: String?
+    private var recordingAsNote = false
     // Read from the transcription queue, so behind a lock.
     private let recordingsStarted = OSAllocatedUnfairLock(initialState: 0)
     private var lastDictation: Dictation?
@@ -45,6 +46,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let dismissItem = NSMenuItem(title: "Dismiss Warning", action: #selector(dismissIssue), keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "History…", action: #selector(showHistory), keyEquivalent: "")
     private let pasteLastItem = NSMenuItem(title: "Paste Last Dictation", action: #selector(pasteLastFromMenu), keyEquivalent: "v")
+    private let discardNotesItem = NSMenuItem(title: "Discard Notes", action: #selector(discardNotes), keyEquivalent: "")
     private let modeItems: [(Quieter.Mode, NSMenuItem)] = [
         (.pause, NSMenuItem(title: "Pause Media", action: #selector(chooseMode), keyEquivalent: "")),
         (.mute, NSMenuItem(title: "Mute Sound", action: #selector(chooseMode), keyEquivalent: "")),
@@ -83,7 +85,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 EventLog.write("audio devices changed, recording continued")
             }
         }
-        hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0) }
+        hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0, asNote: $1) }
         hotkeys.onEscape = { [unowned self] in cancel() }
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
         startHotkeysOnceTrusted()
@@ -125,13 +127,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // Tap toggles hands-free recording; holding for half a second or more records until release.
-    private func dictationKey(isDown: Bool) {
-        EventLog.write("key \(isDown ? "down" : "up") while \(state)")
+    // Tap toggles hands-free recording; holding for half a second or more records until release. With ⇧ the
+    // dictation is kept as a note; only the press that starts it counts.
+    private func dictationKey(isDown: Bool, asNote: Bool) {
+        EventLog.write("key \(isDown ? "down" : "up")\(asNote && isDown ? " with shift" : "") while \(state)")
         if isDown {
             switch state {
             case .idle:
                 pressStartedAt = Date()
+                recordingAsNote = asNote
                 startRecording()
             case .recording:
                 pressStartedAt = nil
@@ -184,6 +188,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let whileDictating = quieter.lastAction
         let playing = quieter.playing
         let microphone = recordingMicrophone
+        let asNote = recordingAsNote
         let id = dictationID
         let recentLanguage = lastDictation.flatMap { Date().timeIntervalSince($0.recordedAt) < 600 ? $0.result.language : nil }
         transcriptionQueue.async { [unowned self] in
@@ -202,14 +207,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let app = NSWorkspace.shared.frontmostApplication
                 if result.text.isEmpty {
                     overlay.showResult(icon: nil, text: "Nothing heard")
+                } else if asNote {
+                    Notes.add(result.text, recordedAt: recordedAt)
+                    EventLog.write("kept as note \(Notes.all.count)")
+                    overlay.showResult(icon: nil, text: noteSummary)
+                    fixIfSwitchedToPolish(dictation)
                 } else {
                     let (notText, focus) = Paster.focusIsClearlyNotText()
-                    EventLog.write("focus in \(app?.localizedName ?? "unknown app"): \(focus)\(notText ? ", so not pasted" : "")")
+                    EventLog.write("focus in \(app?.localizedName ?? "unknown app"): \(focus)\(notText ? ", so kept as a note" : "")")
                     if notText {
-                        overlay.showResult(icon: nil, text: "No text field, ⌘⇧V pastes it")
+                        Notes.add(result.text, recordedAt: recordedAt)
+                        overlay.showResult(icon: nil, text: Notes.all.count == 1 ? "No text field, ⌘⇧V pastes it" : "No text field, " + noteSummary)
                     } else {
                         Paster.paste(result.text + " ")
-                        overlay.showResult(icon: app?.icon, text: app?.localizedName ?? "Pasted")
+                        // A reminder, so notes set aside earlier aren't forgotten and pasted somewhere unexpected later.
+                        let waiting = Notes.all.isEmpty ? "" : " · \(Notes.all.count) \(Notes.all.count == 1 ? "note" : "notes") waiting"
+                        overlay.showResult(icon: app?.icon, text: (app?.localizedName ?? "Pasted") + waiting, seconds: waiting.isEmpty ? 1.1 : 2)
                     }
                     fixIfSwitchedToPolish(dictation)
                 }
@@ -236,8 +249,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     heldKey: dictation.heldKey, targetApp: dictation.targetApp, whileDictating: dictation.whileDictating, playing: dictation.playing,
                     microphone: dictation.microphone
                 )
+                let inNotes = Notes.replace(recordedAt: dictation.recordedAt, with: fixed.text)
                 guard state == .idle else { return }
-                overlay.showResult(icon: nil, text: "Language switched, ⌘⇧V pastes it fixed", seconds: 3)
+                overlay.showResult(icon: nil, text: inNotes ? "Language switched, note fixed" : "Language switched, ⌘⇧V pastes it fixed", seconds: inNotes ? 1.5 : 3)
             }
         }
     }
@@ -261,7 +275,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    private var noteSummary: String {
+        Notes.all.count == 1 ? "Note kept, ⌘⇧V pastes it" : "\(Notes.all.count) notes kept, ⌘⇧V pastes all"
+    }
+
+    // Kept notes go first: they are what he set aside to paste. Without any, the last dictation again.
     private func pasteLast() -> Bool {
+        if !Notes.all.isEmpty {
+            EventLog.write("pasted \(Notes.all.count) notes")
+            Paster.paste(Notes.joined + " ")
+            Notes.clear()
+            return true
+        }
         guard let text = lastDictation?.result.text, !text.isEmpty else { return false }
         Paster.paste(text + " ")
         return true
@@ -278,7 +303,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cancelItem.keyEquivalentModifierMask = [.command]
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (pasteLastItem, "doc.on.clipboard"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
+            (pasteLastItem, "doc.on.clipboard"), (discardNotesItem, "trash"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
             (feedbackItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
@@ -291,7 +316,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
-            cancelItem, pasteLastItem, .separator(),
+            cancelItem, pasteLastItem, discardNotesItem, .separator(),
             // Straight in the menu rather than a submenu, so the current mode shows as soon as the menu opens.
             .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, .separator(),
             feedbackItem, .separator(),
@@ -306,7 +331,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accessibilityItem.isHidden = trusted
         microphoneItem.isHidden = !trusted || microphoneAllowed
         dismissItem.isHidden = issue == nil
-        pasteLastItem.isEnabled = !(lastDictation?.result.text.isEmpty ?? true)
+        let notes = Notes.all.count
+        pasteLastItem.title = notes == 0 ? "Paste Last Dictation" : notes == 1 ? "Paste Note" : "Paste \(notes) Notes"
+        pasteLastItem.isEnabled = notes > 0 || !(lastDictation?.result.text.isEmpty ?? true)
+        discardNotesItem.isHidden = notes == 0
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
         cancelItem.isEnabled = state != .idle
 
@@ -356,6 +384,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pasteLastFromMenu() {
         _ = pasteLast()
+    }
+
+    @objc private func discardNotes() {
+        EventLog.write("discarded \(Notes.all.count) notes")
+        Notes.clear()
     }
 
     @objc private func chooseMode(_ sender: NSMenuItem) {

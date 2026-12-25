@@ -11,7 +11,7 @@ Okay, so here is what I want for the council screen. Every company gets one vote
 I also want a short history, so you can see who voted for what in the last few rounds. Finally, the screen should close itself once voting ends, and the results appear as a notification.
 
 pl_german_voice.wav (7.3s audio, en)
-Vidae Misi, evidog transportu povinien bei Osognum trüben. Grazvi birago zetkaun ego pasca.
+Vidaie Misi, evidok transportu povinien bei Osognum trüben. Grax vybirago zet gaunigo pasca.
 
 pl.wav (9.3s audio, pl)
 Wydaje mi się, że widok transportu powinien być osobnym trybem. Gracz wybiera go z górnego paska, a potem każda trasa pokazuje swój koszt.

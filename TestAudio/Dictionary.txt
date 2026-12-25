@@ -1,0 +1,11 @@
+# Words Whisper keeps getting wrong in English dictations, one per line.
+Treaty
+court
+council
+lawsuit
+territory
+currency
+verdict
+skill
+Claude
+CLAUDE.md

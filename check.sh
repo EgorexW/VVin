@@ -14,7 +14,7 @@ bundle=VVin.app
 cp -R $bundle $work/
 cp -f .build/release/VVin $work/VVin.app/Contents/MacOS/
 codesign --force --deep --sign - $work/VVin.app 2>/dev/null
-$work/VVin.app/Contents/MacOS/VVin --transcribe TestAudio/*.wav 2>/dev/null \
+VVIN_DICTIONARY=TestAudio/Dictionary.txt $work/VVin.app/Contents/MacOS/VVin --transcribe TestAudio/*.wav 2>/dev/null \
     | grep -vE "^model loaded|^confidence|^no switch" \
     | sed -E 's#^(.*/)?TestAudio/([^ ]+) \(([0-9.]+s audio, [a-z+ ]+), transcribed in.*#\2 (\3)#' > $work/now.txt
 if [[ "$1" == "--update" ]]; then
