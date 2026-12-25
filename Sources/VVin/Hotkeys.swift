@@ -40,7 +40,7 @@ final class Hotkeys {
 
         switch key {
         // A release counts whatever modifiers are held by then, or push-to-talk would stay on after a stray ⌘.
-        // ⇧ with the key keeps the dictation as a note instead of pasting it.
+        // ⇧ with the key, when starting or ending, keeps the dictation as a note instead of pasting it.
         case Self.dictationKey where modifiers.isEmpty || modifiers == .maskShift || !isDown:
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onDictationKey(isDown, modifiers == .maskShift) }
             return nil

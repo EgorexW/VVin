@@ -127,10 +127,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // Tap toggles hands-free recording; holding for half a second or more records until release. With ⇧ the
-    // dictation is kept as a note; only the press that starts it counts.
+    // Tap toggles hands-free recording; holding for half a second or more records until release. ⇧ at any of
+    // those moments keeps the dictation as a note, since where it should go is often decided while speaking.
     private func dictationKey(isDown: Bool, asNote: Bool) {
-        EventLog.write("key \(isDown ? "down" : "up")\(asNote && isDown ? " with shift" : "") while \(state)")
+        EventLog.write("key \(isDown ? "down" : "up")\(asNote ? " with shift" : "") while \(state)")
+        if asNote, state == .recording { recordingAsNote = true }
         if isDown {
             switch state {
             case .idle:
