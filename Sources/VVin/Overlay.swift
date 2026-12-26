@@ -36,11 +36,14 @@ final class Overlay {
         pill.mode = mode
         guard !isShown else { return }
         isShown = true
-        if !panel.isVisible {
-            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
-            let area = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: area.midX - pill.frame.width / 2, y: area.minY + 24))
+        // Placed on every new show, even one that starts while the last pill is still fading out, so it follows
+        // him to whichever display he is working on.
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
+        let area = screen.visibleFrame
+        let origin = NSPoint(x: area.midX - pill.frame.width / 2, y: area.minY + 24)
+        if !panel.isVisible || panel.frame.origin != origin {
             panel.alphaValue = 0
+            panel.setFrameOrigin(origin)
             panel.orderFrontRegardless()
         }
         fade(to: 1, duration: 0.12)

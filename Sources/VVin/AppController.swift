@@ -48,6 +48,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let pasteLastItem = NSMenuItem(title: "Paste Last Dictation", action: #selector(pasteLastFromMenu), keyEquivalent: "v")
     // Mostly there to show ⇧F5; the key itself is handled by the tap, as the menu is closed while dictating.
     private let noteItem = NSMenuItem(title: "Dictate a Note", action: #selector(noteFromMenu), keyEquivalent: String(UnicodeScalar(NSF5FunctionKey)!))
+    private let pasteNotesItem = NSMenuItem(title: "Paste Notes", action: #selector(pasteNotesFromMenu), keyEquivalent: "")
     private let discardNotesItem = NSMenuItem(title: "Discard Notes", action: #selector(discardNotes), keyEquivalent: "")
     private let modeItems: [(Quieter.Mode, NSMenuItem)] = [
         (.pause, NSMenuItem(title: "Pause Media", action: #selector(chooseMode), keyEquivalent: "")),
@@ -282,16 +283,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Notes.all.count == 1 ? "Note kept, ⌘⇧V pastes it" : "\(Notes.all.count) notes kept, ⌘⇧V pastes all"
     }
 
-    // Kept notes go first: they are what he set aside to paste. Without any, the last dictation again.
+    // ⌘⇧V repeats whatever came last: the notes if the latest dictation was kept as one, otherwise the latest
+    // dictation, so one pasted into the wrong place can still be recovered while notes wait.
+    private var notesComeLast: Bool {
+        guard let note = Notes.all.last else { return false }
+        guard let last = lastDictation, !last.result.text.isEmpty else { return true }
+        return note.recordedAt >= last.recordedAt
+    }
+
     private func pasteLast() -> Bool {
-        if !Notes.all.isEmpty {
-            EventLog.write("pasted \(Notes.all.count) notes")
-            Paster.paste(Notes.joined + " ")
-            Notes.clear()
-            return true
-        }
+        if notesComeLast { return pasteNotes() }
         guard let text = lastDictation?.result.text, !text.isEmpty else { return false }
+        EventLog.write("pasted the last dictation again")
         Paster.paste(text + " ")
+        return true
+    }
+
+    private func pasteNotes() -> Bool {
+        guard !Notes.all.isEmpty else { return false }
+        EventLog.write("pasted \(Notes.all.count) notes")
+        Paster.paste(Notes.joined + " ")
+        Notes.clear()
         return true
     }
 
@@ -307,7 +319,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         noteItem.keyEquivalentModifierMask = [.shift]
         let symbols: [(NSMenuItem, String)] = [
             (accessibilityItem, "hand.raised"), (microphoneItem, "mic.slash"), (dismissItem, "xmark.circle"),
-            (noteItem, "note.text.badge.plus"), (pasteLastItem, "doc.on.clipboard"), (discardNotesItem, "trash"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
+            (noteItem, "note.text.badge.plus"), (pasteLastItem, "doc.on.clipboard"), (pasteNotesItem, "note.text"), (discardNotesItem, "trash"), (historyItem, "clock.arrow.circlepath"), (cancelItem, "xmark"),
             (feedbackItem, "text.bubble"),
         ]
         for (_, item) in modeItems { item.target = self }
@@ -320,7 +332,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in [
             headerItem, accessibilityItem, microphoneItem, dismissItem, .separator(),
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
-            noteItem, cancelItem, pasteLastItem, discardNotesItem, .separator(),
+            noteItem, cancelItem, pasteLastItem, pasteNotesItem, discardNotesItem, .separator(),
             // Straight in the menu rather than a submenu, so the current mode shows as soon as the menu opens.
             .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, .separator(),
             feedbackItem, .separator(),
@@ -336,9 +348,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         microphoneItem.isHidden = !trusted || microphoneAllowed
         dismissItem.isHidden = issue == nil
         let notes = Notes.all.count
-        pasteLastItem.title = notes == 0 ? "Paste Last Dictation" : notes == 1 ? "Paste Note" : "Paste \(notes) Notes"
-        pasteLastItem.isEnabled = notes > 0 || !(lastDictation?.result.text.isEmpty ?? true)
+        let notesFirst = notesComeLast
+        pasteLastItem.isEnabled = !(lastDictation?.result.text.isEmpty ?? true)
+        pasteNotesItem.title = notes == 1 ? "Paste Note" : "Paste \(notes) Notes"
+        pasteNotesItem.isHidden = notes == 0
         discardNotesItem.isHidden = notes == 0
+        // The ⌘⇧V shown sits next to whichever of the two it will paste.
+        (notesFirst ? pasteNotesItem : pasteLastItem).keyEquivalent = "v"
+        (notesFirst ? pasteNotesItem : pasteLastItem).keyEquivalentModifierMask = [.command, .shift]
+        (notesFirst ? pasteLastItem : pasteNotesItem).keyEquivalent = ""
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
         cancelItem.isEnabled = state != .idle
         noteItem.title = state == .recording ? "Keep as a Note" : "Dictate a Note"
@@ -390,6 +408,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pasteLastFromMenu() {
         _ = pasteLast()
+    }
+
+    @objc private func pasteNotesFromMenu() {
+        _ = pasteNotes()
     }
 
     @objc private func noteFromMenu() {
