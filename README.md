@@ -20,7 +20,7 @@ The menu bar icon opens a menu that says what VVin is doing, which model it runs
 
 ## Music and videos
 
-Under While Dictating in the menu you choose whether VVin pauses whatever is playing, mutes the Mac, or leaves it alone; switch to leaving it alone when you want your music to keep going. It only acts when something is playing, and it never unmutes a Mac you muted yourself. A short sound marks the start and end of each dictation, unless the Mac is muted.
+Under While Dictating in the menu you choose whether VVin pauses whatever is playing, mutes the Mac, or leaves it alone; switch to leaving it alone when you want your music to keep going. Pausing only happens when macOS reports something playing; muting happens every time, since macOS sometimes misses a player, and it never unmutes a Mac you muted yourself. A short sound marks the start and end of each dictation, unless the Mac is muted.
 
 ## History and feedback
 

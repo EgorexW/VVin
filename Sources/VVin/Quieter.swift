@@ -1,7 +1,7 @@
 import Foundation
 
-// Quiets whatever is playing while he dictates: pauses it or mutes the Mac, his choice, and only when something
-// is actually playing. He switches the mode himself, e.g. to Do Nothing for music he wants to keep going.
+// Quiets whatever is playing while he dictates: pauses it or mutes the Mac, his choice. He switches the mode
+// himself, e.g. to Do Nothing for music he wants to keep going.
 final class Quieter {
     enum Mode: String, CaseIterable {
         case pause, mute, nothing
@@ -51,6 +51,13 @@ final class Quieter {
     }
 
     private func quiet(_ state: NowPlaying.State, mode: Mode) {
+        // Muting doesn't ask Now Playing, which reports one player at a time and missed music playing next to
+        // a paused Safari video (2026-12-27). Muting a silent Mac costs nothing; one he muted himself stays muted.
+        if mode == .mute {
+            muter.mute()
+            lastAction = playing.map { "muted for \($0)" } ?? "muted"
+            return
+        }
         switch state {
         case .unavailable:
             // If macOS ever closes the Now Playing route, muting still works.
@@ -84,11 +91,28 @@ final class Quieter {
         muter.restore()
         guard let app = pausedApp else { return }
         pausedApp = nil
-        NowPlaying.current { state in
-            // Resume only what VVin paused, and only if it's still the paused player: if he resumed it himself
-            // or started something else meanwhile, a play would be wrong.
-            guard case .media(app, _, false) = state else { return }
-            NowPlaying.play()
+        resume(app, retriesLeft: 1)
+    }
+
+    // Resume only what VVin paused, and only if it's still the paused player: if he resumed it himself or
+    // started something else meanwhile, a play would be wrong. A player can take a moment to report its pause
+    // (Brain.fm once wasn't resumed at all), so an unclear answer is asked again once.
+    private func resume(_ app: String, retriesLeft: Int) {
+        NowPlaying.current { [self] state in
+            guard !active else { return }
+            switch state {
+            case .media(app, _, false):
+                NowPlaying.play()
+                EventLog.write("resumed \(app)")
+            case .media(app, _, true):
+                EventLog.write("\(app) was already playing again")
+            default:
+                if retriesLeft > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in resume(app, retriesLeft: retriesLeft - 1) }
+                } else {
+                    EventLog.write("didn't resume \(app): Now Playing reports \(state)")
+                }
+            }
         }
     }
 }
