@@ -53,6 +53,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let modeItems: [(Quieter.Mode, NSMenuItem)] = [
         (.pause, NSMenuItem(title: "Pause Media", action: #selector(chooseMode), keyEquivalent: "")),
         (.mute, NSMenuItem(title: "Mute Sound", action: #selector(chooseMode), keyEquivalent: "")),
+        (.lower, NSMenuItem(title: "Lower Sound", action: #selector(chooseMode), keyEquivalent: "")),
         (.nothing, NSMenuItem(title: "Do Nothing", action: #selector(chooseMode), keyEquivalent: "")),
     ]
     private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: #selector(cancelFromMenu), keyEquivalent: "\u{1b}")
@@ -336,7 +337,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // historyItem stays out of the menu until he asks for a history window; the history itself is still saved.
             noteItem, cancelItem, pasteLastItem, pasteNotesItem, discardNotesItem, .separator(),
             // Straight in the menu rather than a submenu, so the current mode shows as soon as the menu opens.
-            .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, .separator(),
+            .sectionHeader(title: "While Dictating"), modeItems[0].1, modeItems[1].1, modeItems[2].1, modeItems[3].1, .separator(),
             feedbackItem, .separator(),
             NSMenuItem(title: "Quit VVin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ] { menu.addItem(item) }

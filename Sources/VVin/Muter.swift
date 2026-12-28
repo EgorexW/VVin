@@ -44,3 +44,52 @@ final class Muter {
         AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
     }
 }
+
+// Turns the output down by a fixed amount while dictating and back up afterwards, for music he wants to keep
+// hearing. Works in decibels, so the step sounds the same at any volume; many outputs only have per-channel
+// volume, so each element that has one is lowered and put back to exactly what it was.
+final class Lowerer {
+    static let decibels: Float32 = 15
+    private var lowered: [(AudioDeviceID, UInt32, Float32)] = []
+
+    func lower() {
+        guard lowered.isEmpty else { return }
+        let device = Self.defaultOutputDevice()
+        for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
+            var address = Self.volumeAddress(element)
+            var settable: DarwinBoolean = false
+            guard AudioObjectHasProperty(device, &address),
+                  AudioObjectIsPropertySettable(device, &address, &settable) == noErr, settable.boolValue else { continue }
+            var value: Float32 = 0
+            var size = UInt32(MemoryLayout<Float32>.size)
+            guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { continue }
+            var quieter = value - Self.decibels
+            if AudioObjectSetPropertyData(device, &address, 0, nil, size, &quieter) == noErr {
+                lowered.append((device, element, value))
+            }
+            // A main volume covers every channel; going on would lower them twice.
+            if element == kAudioObjectPropertyElementMain, !lowered.isEmpty { break }
+        }
+    }
+
+    func restore() {
+        for (device, element, value) in lowered {
+            var address = Self.volumeAddress(element)
+            var original = value
+            _ = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &original)
+        }
+        lowered = []
+    }
+
+    private static func volumeAddress(_ element: UInt32) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeDecibels, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+    }
+
+    private static func defaultOutputDevice() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        return device
+    }
+}

@@ -4,13 +4,14 @@ import Foundation
 // himself, e.g. to Do Nothing for music he wants to keep going.
 final class Quieter {
     enum Mode: String, CaseIterable {
-        case pause, mute, nothing
+        case pause, mute, lower, nothing
     }
 
     private static let modeKey = "whileDictating"
     private static let legacyMuteKey = "muteWhileRecording"
 
     private let muter = Muter()
+    private let lowerer = Lowerer()
     private var session = 0
     private var active = false
     private var pausedApp: String?
@@ -51,6 +52,12 @@ final class Quieter {
     }
 
     private func quiet(_ state: NowPlaying.State, mode: Mode) {
+        // Lower Sound keeps the music going, just quieter, for whoever prefers that to silence.
+        if mode == .lower {
+            lowerer.lower()
+            lastAction = String(format: "lowered by %.0f dB", Lowerer.decibels) + (playing.map { " for \($0)" } ?? "")
+            return
+        }
         // Both modes mute every time without asking Now Playing, which reports one player at a time and missed
         // music next to a paused Safari video (2026-12-27); muting a silent Mac costs nothing, and one he muted
         // himself stays muted. Pause Media also pauses the reported player, so a video or podcast keeps its place.
@@ -76,6 +83,7 @@ final class Quieter {
 
     private func restore() {
         muter.restore()
+        lowerer.restore()
         guard let app = pausedApp else { return }
         pausedApp = nil
         resume(app, retriesLeft: 1)
