@@ -17,6 +17,9 @@ final class Overlay {
         panel.level = .statusBar
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        // Panels hide when their app deactivates by default, and switching desktops can count as that; the pill
+        // then slid away with the old desktop and was gone once the switch finished.
+        panel.hidesOnDeactivate = false
         // The system's own HUD material, as used by the volume and brightness overlays.
         material.frame = pill.frame
         material.material = .hudWindow
@@ -28,6 +31,10 @@ final class Overlay {
         material.appearance = NSAppearance(named: .darkAqua)
         material.addSubview(pill)
         panel.contentView = material
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, isShown else { return }
+            panel.orderFrontRegardless()
+        }
     }
 
     func show(_ mode: PillView.Mode) {
