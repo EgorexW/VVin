@@ -1,3 +1,4 @@
+import AudioToolbox
 import CoreAudio
 
 // Mutes the output while dictating and unmutes afterwards, but only if it was this app that muted it:
@@ -45,52 +46,44 @@ final class Muter {
     }
 }
 
-// Turns the output down by a fixed amount while dictating and back up afterwards, for music he wants to keep
-// hearing. Works in decibels, so the step sounds the same at any volume; many outputs only have per-channel
-// volume, so each element that has one is lowered and put back to exactly what it was. Both ways are faded,
-// since the jump back up was jarring (2026-12-28): quickly down, so it's quiet before he speaks, gently up.
+// Turns the output down to a set level while dictating, never up, for music he wants to keep hearing, and back
+// to exactly where it was afterwards. Uses the same value as the macOS volume slider: some outputs report a
+// fixed 0 dB whatever the slider says (his Katana, 2026-12-28), which made the volume land on one level and
+// then jump to full. Both ways are faded: quickly down, so it's quiet before he speaks, gently up.
 final class Lowerer {
-    static let decibels: Float32 = 15
+    // Slider position during dictation; the level he heard on 2026-12-28 and found right.
+    static let level: Float32 = 0.6
     private static let downSeconds = 0.15
     private static let upSeconds = 0.6
     private static let step = 0.02
 
-    // The level each element had before VVin touched it, kept until it is fully back there.
-    private var original: [(AudioDeviceID, UInt32, Float32)] = []
+    private var original: (device: AudioDeviceID, volume: Float32)?
     private var fade: Timer?
 
     func lower() {
         fade?.invalidate()
-        if original.isEmpty {
+        if original == nil {
             let device = Self.defaultOutputDevice()
-            for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
-                guard Self.isSettable(device, element), let value = Self.volume(device, element) else { continue }
-                original.append((device, element, value))
-                // A main volume covers every channel; going on would lower them twice.
-                if element == kAudioObjectPropertyElementMain { break }
-            }
+            guard let volume = Self.volume(device) else { return }
+            original = (device, volume)
         }
-        fadeTo(offset: -Self.decibels, over: Self.downSeconds, then: nil)
+        guard let original else { return }
+        fadeTo(min(original.volume, Self.level), over: Self.downSeconds, then: nil)
     }
 
     func restore() {
-        guard !original.isEmpty else { return }
-        fadeTo(offset: 0, over: Self.upSeconds) { [self] in original = [] }
+        guard let original else { return }
+        fadeTo(original.volume, over: Self.upSeconds) { [self] in self.original = nil }
     }
 
-    // Moves every element from where it is now to its original level plus the offset, in small steps.
-    private func fadeTo(offset: Float32, over seconds: TimeInterval, then: (() -> Void)?) {
+    private func fadeTo(_ target: Float32, over seconds: TimeInterval, then: (() -> Void)?) {
         fade?.invalidate()
-        let targets = original.map { ($0.0, $0.1, $0.2 + offset) }
-        let starts = targets.map { Self.volume($0.0, $0.1) ?? $0.2 }
+        guard let device = original?.device, let start = Self.volume(device) else { return }
         let steps = max(1, Int(seconds / Self.step))
         var done = 0
         fade = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { [self] timer in
             done += 1
-            let progress = Float32(done) / Float32(steps)
-            for (index, (device, element, target)) in targets.enumerated() {
-                Self.setVolume(device, element, starts[index] + (target - starts[index]) * progress)
-            }
+            Self.setVolume(device, start + (target - start) * Float32(done) / Float32(steps))
             if done >= steps {
                 timer.invalidate()
                 fade = nil
@@ -99,25 +92,21 @@ final class Lowerer {
         }
     }
 
-    private static func address(_ element: UInt32) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeDecibels, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
-    }
+    private static var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain
+    )
 
-    private static func isSettable(_ device: AudioDeviceID, _ element: UInt32) -> Bool {
-        var address = address(element)
-        var settable: DarwinBoolean = false
-        return AudioObjectHasProperty(device, &address) && AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
-    }
-
-    private static func volume(_ device: AudioDeviceID, _ element: UInt32) -> Float32? {
-        var address = address(element)
+    private static func volume(_ device: AudioDeviceID) -> Float32? {
         var value: Float32 = 0
         var size = UInt32(MemoryLayout<Float32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
+        var settable: DarwinBoolean = false
+        guard AudioObjectHasProperty(device, &address),
+              AudioObjectIsPropertySettable(device, &address, &settable) == noErr, settable.boolValue,
+              AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
     }
 
-    private static func setVolume(_ device: AudioDeviceID, _ element: UInt32, _ value: Float32) {
-        var address = address(element)
+    private static func setVolume(_ device: AudioDeviceID, _ value: Float32) {
         var value = value
         _ = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
     }

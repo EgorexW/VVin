@@ -55,7 +55,7 @@ final class Quieter {
         // Lower Sound keeps the music going, just quieter, for whoever prefers that to silence.
         if mode == .lower {
             lowerer.lower()
-            lastAction = String(format: "lowered by %.0f dB", Lowerer.decibels) + (playing.map { " for \($0)" } ?? "")
+            lastAction = String(format: "lowered to %.0f%%", Lowerer.level * 100) + (playing.map { " for \($0)" } ?? "")
             return
         }
         // Both modes mute every time without asking Now Playing, which reports one player at a time and missed
