@@ -51,30 +51,17 @@ final class Quieter {
     }
 
     private func quiet(_ state: NowPlaying.State, mode: Mode) {
-        // Muting doesn't ask Now Playing, which reports one player at a time and missed music playing next to
-        // a paused Safari video (2026-12-27). Muting a silent Mac costs nothing; one he muted himself stays muted.
-        if mode == .mute {
-            muter.mute()
+        // Both modes mute every time without asking Now Playing, which reports one player at a time and missed
+        // music next to a paused Safari video (2026-12-27); muting a silent Mac costs nothing, and one he muted
+        // himself stays muted. Pause Media also pauses the reported player, so a video or podcast keeps its place.
+        muter.mute()
+        guard mode == .pause, case let .media(bundleID, name, true) = state else {
             lastAction = playing.map { "muted for \($0)" } ?? "muted"
             return
         }
-        switch state {
-        case .unavailable:
-            // If macOS ever closes the Now Playing route, muting still works.
-            muter.mute()
-            lastAction = "muted (Now Playing unavailable)"
-        case .nothing, .media(_, _, false):
-            lastAction = "nothing was playing"
-        case let .media(bundleID, name, true):
-            if mode == .pause {
-                NowPlaying.pause()
-                pausedApp = bundleID
-                lastAction = "paused \(name)"
-            } else {
-                muter.mute()
-                lastAction = "muted for \(name)"
-            }
-        }
+        NowPlaying.pause()
+        pausedApp = bundleID
+        lastAction = "paused and muted \(name)"
     }
 
     func end() {

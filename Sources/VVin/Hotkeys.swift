@@ -7,7 +7,9 @@ final class Hotkeys {
     private static let escapeKey: Int64 = 53
     private static let vKey: Int64 = 9
 
-    var onDictationKey: (_ isDown: Bool, _ asNote: Bool) -> Void = { _, _ in }
+    // The time is when the key actually moved, in seconds since startup, which can be well before the
+    // callback runs if the app was busy.
+    var onDictationKey: (_ isDown: Bool, _ asNote: Bool, _ time: TimeInterval) -> Void = { _, _, _ in }
     var onEscape: () -> Bool = { false }
     var onPasteLast: () -> Bool = { false }
 
@@ -42,7 +44,9 @@ final class Hotkeys {
         // A release counts whatever modifiers are held by then, or push-to-talk would stay on after a stray ⌘.
         // ⇧ with the key, when starting or ending, keeps the dictation as a note instead of pasting it.
         case Self.dictationKey where modifiers.isEmpty || modifiers == .maskShift || !isDown:
-            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onDictationKey(isDown, modifiers == .maskShift) }
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                onDictationKey(isDown, modifiers == .maskShift, NSEvent(cgEvent: event)?.timestamp ?? ProcessInfo.processInfo.systemUptime)
+            }
             return nil
         case Self.escapeKey where isDown && modifiers == .maskCommand:
             if onEscape() { return nil }

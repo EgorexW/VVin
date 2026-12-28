@@ -9,7 +9,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let holdThreshold: TimeInterval = 0.5
 
     private var state = State.idle { didSet { updateIcon() } }
-    private var pressStartedAt: Date?
+    private var pressStartedAt: TimeInterval?
     private var recordingStartedAt = Date()
     private var recordingTargetApp: String?
     private var recordingMicrophone: String?
@@ -88,7 +88,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 EventLog.write("audio devices changed, recording continued")
             }
         }
-        hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0, asNote: $1) }
+        hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0, asNote: $1, at: $2) }
         hotkeys.onEscape = { [unowned self] in cancel() }
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
         startHotkeysOnceTrusted()
@@ -132,13 +132,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Tap toggles hands-free recording; holding for half a second or more records until release. ⇧ at any of
     // those moments keeps the dictation as a note, since where it should go is often decided while speaking.
-    private func dictationKey(isDown: Bool, asNote: Bool) {
+    // Timed from the key events themselves: opening the microphone can hold the app for half a second, and a
+    // quick tap measured by when its release got handled then looked like a hold (2026-12-28).
+    private func dictationKey(isDown: Bool, asNote: Bool, at time: TimeInterval) {
         EventLog.write("key \(isDown ? "down" : "up")\(asNote ? " with shift" : "") while \(state)")
         if asNote, state == .recording { recordingAsNote = true }
         if isDown {
             switch state {
             case .idle:
-                pressStartedAt = Date()
+                pressStartedAt = time
                 recordingAsNote = asNote
                 startRecording()
             case .recording:
@@ -149,7 +151,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } else if let started = pressStartedAt {
             pressStartedAt = nil
-            if state == .recording, Date().timeIntervalSince(started) >= Self.holdThreshold { finishRecording(heldKey: true) }
+            if state == .recording, time - started >= Self.holdThreshold { finishRecording(heldKey: true) }
         }
     }
 
@@ -415,7 +417,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func noteFromMenu() {
-        dictationKey(isDown: true, asNote: true)
+        dictationKey(isDown: true, asNote: true, at: ProcessInfo.processInfo.systemUptime)
         pressStartedAt = nil
     }
 
