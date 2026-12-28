@@ -4,7 +4,7 @@ Vibecoded Voice Ink: dictation for the Mac in English and Polish. You talk, and 
 
 ## Dictating
 
-Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out. Then for a second it shows which app the text went into, or says nothing was heard. If the cursor is clearly not in a text field, nothing is pasted and the pill says so; the dictation is kept as a note instead.
+Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out. Then for a second it shows which app the text went into, or says nothing was heard. You can start the next dictation while the last one is still being written out; they are pasted in order. If the cursor is clearly not in a text field, nothing is pasted and the pill says so; the dictation is kept as a note instead.
 
 Holding ⇧ when you start or stop a dictation (or let go of the mic key, if you hold it) keeps that dictation as a note on purpose, which helps when you're reading something and want to jot down thoughts without switching windows each time. Notes pile up until you press ⌘⇧V in a text field, which pastes them all as separate paragraphs and starts over. ⌘⇧V always repeats what came last, so after an ordinary dictation it pastes that one while the notes keep waiting; the menu can paste either. They survive a restart, the pill mentions them whenever something else gets pasted while they wait, and the menu can discard them.
 
@@ -14,13 +14,13 @@ VVin works out whether you're speaking English or Polish, leaves out "um" and "u
 
 Words Whisper keeps getting wrong in English, like names or terms from a game, can go in Dictionary.txt in VVin's folder in Application Support, one per line. Whisper then prefers them over common words that sound alike.
 
-⌘Esc cancels a dictation and ⌘⇧V pastes the last one again, or the kept notes if a note came last. Pasting goes through the clipboard, which is put back afterwards, and clipboard history apps are told to skip the dictated text.
+⌘Esc cancels a dictation (the one being recorded first, then any still being written out) and ⌘⇧V pastes the last one again, or the kept notes if a note came last. Pasting goes through the clipboard, which is put back afterwards, and clipboard history apps are told to skip the dictated text.
 
 The menu bar icon opens a menu that says what VVin is doing, which model it runs and how much memory it uses.
 
 ## Music and videos
 
-Under While Dictating in the menu you choose whether VVin pauses whatever is playing, mutes the Mac, turns the volume down to 60% (never up), or leaves it alone; switch to leaving it alone when you want your music to keep going. Both pausing and muting also mute the Mac every time, since macOS sometimes misses a player or a game's sounds; pausing additionally stops the player macOS reports, so a video or podcast keeps its place. VVin never unmutes a Mac you muted yourself. A short sound marks the start and end of each dictation, unless the Mac is muted.
+Under While Dictating in the menu you choose whether VVin pauses whatever is playing, mutes the Mac, turns the volume down to 60% of where it is, or leaves it alone; switch to leaving it alone when you want your music to keep going. Both pausing and muting also mute the Mac every time, since macOS sometimes misses a player or a game's sounds; pausing additionally stops the player macOS reports, so a video or podcast keeps its place. VVin never unmutes a Mac you muted yourself. A short sound marks the start and end of each dictation, unless the Mac is muted.
 
 ## History and feedback
 

@@ -46,13 +46,15 @@ final class Muter {
     }
 }
 
-// Turns the output down to a set level while dictating, never up, for music he wants to keep hearing, and back
+// Turns the output down to a share of its current volume while dictating, for music he wants to keep hearing, and back
 // to exactly where it was afterwards. Uses the same value as the macOS volume slider: some outputs report a
 // fixed 0 dB whatever the slider says (his Katana, 2026-12-28), which made the volume land on one level and
 // then jump to full. Both ways are faded: quickly down, so it's quiet before he speaks, gently up.
 final class Lowerer {
-    // Slider position during dictation; the level he heard on 2026-12-28 and found right.
-    static let level: Float32 = 0.6
+    // On his Katana at full volume this lands on the level he heard on 2026-12-28 and found right (16 dB down). A
+    // fixed 60% did nothing on the MacBook's speakers, whose slider he keeps lower; there this share is 13 dB
+    // down from half volume, which is about what a dictation with music came out short of.
+    private static let share: Float32 = 0.6
     private static let downSeconds = 0.15
     private static let upSeconds = 0.6
     private static let step = 0.02
@@ -60,15 +62,18 @@ final class Lowerer {
     private var original: (device: AudioDeviceID, volume: Float32)?
     private var fade: Timer?
 
-    func lower() {
+    // Returns the volume before and during the dictation, or nil if this output's volume can't be set.
+    func lower() -> (from: Float32, to: Float32)? {
         fade?.invalidate()
         if original == nil {
             let device = Self.defaultOutputDevice()
-            guard let volume = Self.volume(device) else { return }
+            guard let volume = Self.volume(device) else { return nil }
             original = (device, volume)
         }
-        guard let original else { return }
-        fadeTo(min(original.volume, Self.level), over: Self.downSeconds, then: nil)
+        guard let original else { return nil }
+        let target = original.volume * Self.share
+        fadeTo(target, over: Self.downSeconds, then: nil)
+        return (original.volume, target)
     }
 
     func restore() {

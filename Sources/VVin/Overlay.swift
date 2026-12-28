@@ -38,25 +38,57 @@ final class Overlay {
     }
 
     func show(_ mode: PillView.Mode) {
+        guard mode != .hidden else { return hide() }
         resultToken += 1
         if mode != .result { resize(to: Self.waveWidth) }
         pill.mode = mode
-        guard !isShown else { return }
-        isShown = true
-        // Placed on every new show, even one that starts while the last pill is still fading out, so it follows
-        // him to whichever display he is working on.
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
+        // Placed on every change, not only when it appears, so it follows him if he moves to another display
+        // while talking.
+        let screen = Self.screenInUse()
         let area = screen.visibleFrame
         let origin = NSPoint(x: area.midX - pill.frame.width / 2, y: area.minY + 24)
         if !panel.isVisible || panel.frame.origin != origin {
-            panel.alphaValue = 0
+            if !isShown { panel.alphaValue = 0 }
             panel.setFrameOrigin(origin)
             panel.orderFrontRegardless()
         }
+        guard !isShown else { return }
+        isShown = true
         fade(to: 1, duration: 0.12)
+        logVisibility(on: screen)
     }
 
-    func hide() {
+    // The display with the window he is typing in. The mouse is often left on the other one, and going by it
+    // put the pill where he wasn't looking; it only decides when the app in front has no window.
+    private static func screenInUse() -> NSScreen {
+        let screens = NSScreen.screens
+        if let app = NSWorkspace.shared.frontmostApplication,
+           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+           let window = windows.first(where: { $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier && $0[kCGWindowLayer as String] as? Int == 0 }),
+           let bounds = window[kCGWindowBounds as String], var frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary) {
+            // Window bounds count down from the top of the first display, screens count up from its bottom.
+            frame.origin.y = screens[0].frame.maxY - frame.maxY
+            func overlap(_ screen: NSScreen) -> CGFloat {
+                let shared = screen.frame.intersection(frame)
+                return shared.isNull ? 0 : shared.width * shared.height
+            }
+            if let screen = screens.max(by: { overlap($0) < overlap($1) }), overlap(screen) > 0 { return screen }
+        }
+        return screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
+    }
+
+    // He reported the pill missing at times (2026-12-28) without a clear pattern; this records whether macOS
+    // really had it on screen.
+    private func logVisibility(on screen: NSScreen) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            guard isShown else { return }
+            let visible = panel.occlusionState.contains(.visible) && panel.isOnActiveSpace
+            EventLog.write("pill \(visible ? "visible" : "NOT visible") on \(screen.localizedName), displays connected: \(NSScreen.screens.count)")
+        }
+    }
+
+    private func hide() {
+        resultToken += 1
         isShown = false
         fade(to: 0, duration: 0.2) { [self] in
             // A show that started during the fade-out wins.
@@ -91,14 +123,15 @@ final class Overlay {
 
     // A second's note of what happened to the dictation: the icon of the app the text was pasted into, or that
     // nothing was heard. Moving between windows while talking, he can't otherwise tell where the text went.
-    func showResult(icon: NSImage?, text: String, seconds: TimeInterval = 1.1) {
+    // `next` says what to show once the note has been up long enough.
+    func showResult(icon: NSImage?, text: String, seconds: TimeInterval, next: @escaping () -> PillView.Mode) {
         show(.result)
         pill.result = (icon, text)
         resize(to: pill.resultWidth)
         let token = resultToken
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
             guard token == resultToken else { return }
-            hide()
+            show(next())
         }
     }
 }

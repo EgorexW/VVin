@@ -8,7 +8,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static let holdThreshold: TimeInterval = 0.5
 
-    private var state = State.idle { didSet { updateIcon() } }
+    // A new dictation can start while earlier ones are still being written out; they're pasted in order.
+    private var isRecording = false { didSet { updateIcon() } }
+    private var beingWritten = 0 { didSet { updateIcon() } }
+    private var state: State { isRecording ? .recording : beingWritten > 0 ? .transcribing : .idle }
     private var pressStartedAt: TimeInterval?
     private var recordingStartedAt = Date()
     private var recordingTargetApp: String?
@@ -140,15 +143,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if asNote, state == .recording { recordingAsNote = true }
         if isDown {
             switch state {
-            case .idle:
+            case .idle, .transcribing:
                 pressStartedAt = time
                 recordingAsNote = asNote
                 startRecording()
             case .recording:
                 pressStartedAt = nil
                 finishRecording(heldKey: false)
-            case .transcribing:
-                break
             }
         } else if let started = pressStartedAt {
             pressStartedAt = nil
@@ -171,7 +172,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try recorder.start(silencing: Chime.duration)
         } catch {
             quieter.end()
-            overlay.hide()
+            overlay.show(pillAtRest)
             raise("Couldn't start recording: \(error.localizedDescription)")
             return
         }
@@ -179,7 +180,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingsStarted.withLock { $0 += 1 }
         recordingTargetApp = NSWorkspace.shared.frontmostApplication?.localizedName
         recordingMicrophone = AVCaptureDevice.default(for: .audio)?.localizedName
-        state = .recording
+        isRecording = true
         EventLog.write("recording started in \(recordingTargetApp ?? "unknown app") with \(recordingMicrophone ?? "unknown microphone")")
     }
 
@@ -188,7 +189,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quieter.end()
         Chime.stop()
         EventLog.write(String(format: "recording stopped (%@), %.1f s of audio", heldKey ? "key released" : "key pressed again", Double(samples.count) / 16_000))
-        state = .transcribing
+        isRecording = false
+        beingWritten += 1
         overlay.show(.working)
         let recordedAt = recordingStartedAt
         let targetApp = recordingTargetApp
@@ -210,26 +212,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 EventLog.write(String(format: "transcribed in %.1f s, %d characters%@", dictation.transcriptionSeconds, result.text.count, id == dictationID ? "" : ", cancelled so not pasted"))
                 guard id == dictationID else { return }
                 History.add(dictation) { HistoryWindow.reloadIfOpen() }
-                state = .idle
+                beingWritten -= 1
                 let app = NSWorkspace.shared.frontmostApplication
                 if result.text.isEmpty {
-                    overlay.showResult(icon: nil, text: "Nothing heard")
+                    showResult(text: "Nothing heard")
                 } else if asNote {
                     Notes.add(result.text, recordedAt: recordedAt)
                     EventLog.write("kept as note \(Notes.all.count)")
-                    overlay.showResult(icon: nil, text: noteSummary)
+                    showResult(text: noteSummary)
                     fixIfSwitchedToPolish(dictation)
                 } else {
                     let (notText, focus) = Paster.focusIsClearlyNotText()
                     EventLog.write("focus in \(app?.localizedName ?? "unknown app"): \(focus)\(notText ? ", so kept as a note" : "")")
                     if notText {
                         Notes.add(result.text, recordedAt: recordedAt)
-                        overlay.showResult(icon: nil, text: Notes.all.count == 1 ? "No text field, ⌘⇧V pastes it" : "No text field, " + noteSummary)
+                        showResult(text: Notes.all.count == 1 ? "No text field, ⌘⇧V pastes it" : "No text field, " + noteSummary)
                     } else {
                         Paster.paste(result.text + " ")
                         // A reminder, so notes set aside earlier aren't forgotten and pasted somewhere unexpected later.
                         let waiting = Notes.all.isEmpty ? "" : " · \(Notes.all.count) \(Notes.all.count == 1 ? "note" : "notes") waiting"
-                        overlay.showResult(icon: app?.icon, text: (app?.localizedName ?? "Pasted") + waiting, seconds: waiting.isEmpty ? 1.1 : 2)
+                        showResult(icon: app?.icon, text: (app?.localizedName ?? "Pasted") + waiting, seconds: waiting.isEmpty ? 1.1 : 2)
                     }
                     fixIfSwitchedToPolish(dictation)
                 }
@@ -242,6 +244,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Checked after pasting, so it never delays the text. A fixed version goes to ⌘⇧V rather than replacing
     // what was pasted, which he may already have edited.
     private func fixIfSwitchedToPolish(_ dictation: Dictation) {
+        // The next dictation, already under way, shouldn't wait behind a fix of this one.
+        guard state == .idle else { return }
         let id = dictationID
         let started = recordingsStarted.withLock { $0 }
         transcriptionQueue.async { [unowned self] in
@@ -258,12 +262,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
                 let inNotes = Notes.replace(recordedAt: dictation.recordedAt, with: fixed.text)
                 guard state == .idle else { return }
-                overlay.showResult(icon: nil, text: inNotes ? "Language switched, note fixed" : "Language switched, ⌘⇧V pastes it fixed", seconds: inNotes ? 1.5 : 3)
+                showResult(text: inNotes ? "Language switched, note fixed" : "Language switched, ⌘⇧V pastes it fixed", seconds: inNotes ? 1.5 : 3)
             }
         }
     }
 
-    // ⌘Esc drops the dictation: while recording it stops listening, while transcribing it skips the paste.
+    // What the pill goes back to once it has shown a result.
+    private var pillAtRest: PillView.Mode {
+        switch state {
+        case .idle: .hidden
+        case .recording: .listening
+        case .transcribing: .working
+        }
+    }
+
+    private func showResult(icon: NSImage? = nil, text: String, seconds: TimeInterval = 1.1) {
+        overlay.showResult(icon: icon, text: text, seconds: seconds) { [unowned self] in pillAtRest }
+    }
+
+    // ⌘Esc drops the dictation: while recording it stops listening, and earlier ones still being written out are
+    // pasted as usual; while transcribing it skips the paste.
     private func cancel() -> Bool {
         switch state {
         case .idle:
@@ -274,11 +292,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             quieter.end()
             Chime.stop()
             pressStartedAt = nil
+            isRecording = false
         case .transcribing:
             dictationID += 1
+            beingWritten = 0
         }
-        overlay.hide()
-        state = .idle
+        overlay.show(pillAtRest)
         return true
     }
 
@@ -363,7 +382,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (mode, item) in modeItems { item.state = quieter.mode == mode ? .on : .off }
         cancelItem.isEnabled = state != .idle
         noteItem.title = state == .recording ? "Keep as a Note" : "Dictate a Note"
-        noteItem.isEnabled = state != .transcribing
 
         let status = if let attention { attention } else {
             switch state {

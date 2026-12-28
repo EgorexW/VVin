@@ -54,8 +54,8 @@ final class Quieter {
     private func quiet(_ state: NowPlaying.State, mode: Mode) {
         // Lower Sound keeps the music going, just quieter, for whoever prefers that to silence.
         if mode == .lower {
-            lowerer.lower()
-            lastAction = String(format: "lowered to %.0f%%", Lowerer.level * 100) + (playing.map { " for \($0)" } ?? "")
+            lastAction = (lowerer.lower().map { String(format: "lowered from %.0f%% to %.0f%%", $0.from * 100, $0.to * 100) } ?? "couldn't lower this output")
+                + (playing.map { " for \($0)" } ?? "")
             return
         }
         // Both modes mute every time without asking Now Playing, which reports one player at a time and missed
