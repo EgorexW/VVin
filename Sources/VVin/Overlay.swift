@@ -5,6 +5,8 @@ final class Overlay {
     private let panel: NSPanel
     private var isShown = false
     private var resultToken = 0
+    private var follower: Timer?
+    private var wasVisible = true
     private let pill = PillView(frame: NSRect(x: 0, y: 0, width: Overlay.waveWidth, height: 30))
     private let material = NSVisualEffectView()
     private static let waveWidth: CGFloat = 88
@@ -42,20 +44,39 @@ final class Overlay {
         resultToken += 1
         if mode != .result { resize(to: Self.waveWidth) }
         pill.mode = mode
-        // Placed on every change, not only when it appears, so it follows him if he moves to another display
-        // while talking.
-        let screen = Self.screenInUse()
-        let area = screen.visibleFrame
-        let origin = NSPoint(x: area.midX - pill.frame.width / 2, y: area.minY + 24)
-        if !panel.isVisible || panel.frame.origin != origin {
-            if !isShown { panel.alphaValue = 0 }
-            panel.setFrameOrigin(origin)
-            panel.orderFrontRegardless()
-        }
+        if !isShown, !panel.isVisible { panel.alphaValue = 0 }
+        place()
         guard !isShown else { return }
         isShown = true
         fade(to: 1, duration: 0.12)
-        logVisibility(on: screen)
+        follow()
+    }
+
+    private func place() {
+        let area = Self.screenInUse().visibleFrame
+        let origin = NSPoint(x: area.midX - panel.frame.width / 2, y: area.minY + 24)
+        // macOS rounds the position to whole points, so an exact comparison would keep moving it.
+        guard !panel.isVisible || abs(panel.frame.minX - origin.x) > 1 || abs(panel.frame.minY - origin.y) > 1 else { return }
+        panel.setFrameOrigin(origin)
+        panel.orderFrontRegardless()
+    }
+
+    // Switching to a window on the other display while talking left the pill behind on the first one (his report,
+    // 2026-12-30). Moving between two windows of one app sends no notification, so this looks twice a second,
+    // only while the pill is up. It also puts the pill back if macOS dropped it from the screen, and logs that.
+    private func follow() {
+        wasVisible = true
+        follower?.invalidate()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [unowned self] _ in
+            place()
+            let visible = panel.occlusionState.contains(.visible) && panel.isOnActiveSpace
+            if !visible { panel.orderFrontRegardless() }
+            guard visible != wasVisible else { return }
+            wasVisible = visible
+            EventLog.write("pill \(visible ? "visible again" : "NOT visible") on \(panel.screen?.localizedName ?? "no display"), displays connected: \(NSScreen.screens.count)")
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        follower = timer
     }
 
     // The display with the window he is typing in. The mouse is often left on the other one, and going by it
@@ -77,19 +98,11 @@ final class Overlay {
         return screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
     }
 
-    // He reported the pill missing at times (2026-12-28) without a clear pattern; this records whether macOS
-    // really had it on screen.
-    private func logVisibility(on screen: NSScreen) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-            guard isShown else { return }
-            let visible = panel.occlusionState.contains(.visible) && panel.isOnActiveSpace
-            EventLog.write("pill \(visible ? "visible" : "NOT visible") on \(screen.localizedName), displays connected: \(NSScreen.screens.count)")
-        }
-    }
-
     private func hide() {
         resultToken += 1
         isShown = false
+        follower?.invalidate()
+        follower = nil
         fade(to: 0, duration: 0.2) { [self] in
             // A show that started during the fade-out wins.
             guard !isShown else { return }

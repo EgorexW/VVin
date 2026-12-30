@@ -184,10 +184,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func finishRecording(heldKey: Bool) {
+        // Voice Isolation, chosen in Control Center, cuts quiet speech as well as noise, so a missing part can be traced.
+        let isolation = AVCaptureDevice.activeMicrophoneMode == .voiceIsolation ? ", voice isolation on" : ""
         let samples = recorder.stop()
         quieter.end()
         Chime.stop()
-        EventLog.write(String(format: "recording stopped (%@), %.1f s of audio", heldKey ? "key released" : "key pressed again", Double(samples.count) / 16_000))
+        EventLog.write(String(format: "recording stopped (%@), %.1f s of audio%@", heldKey ? "key released" : "key pressed again", Double(samples.count) / 16_000, isolation))
         isRecording = false
         beingWritten += 1
         overlay.show(.working)
