@@ -15,7 +15,23 @@ bridge=Vendor/mediaremote-adapter
 clang -dynamiclib -fobjc-arc -O2 -framework Foundation -framework AppKit -I $bridge/CIMediaRemote/include $bridge/CIMediaRemote/*.m -o $work/libMediaRemoteAdapter.dylib
 
 # Overwriting the files of a running app breaks its code signature and its keyboard tap, so quit it first and reopen it after.
+# Checked right before quitting: on 2026-12-28 the check ran before the build, and a dictation started in the few
+# seconds between was cut off. Counts from the last launch, since a dictation can start while others are written out.
+log="$HOME/Library/Application Support/VVin/events.log"
+dictating() {
+    [[ -f $log ]] && awk '
+        / launched$/ { recording = 0; writing = 0 }
+        / recording started / { recording = 1 }
+        / recording cancelled/ { recording = 0 }
+        / recording stopped \(/ { recording = 0; writing++ }
+        / transcribed in / { writing-- }
+        END { exit !(recording || writing > 0) }' $log
+}
 was_running=false
+if pgrep -x VVin >/dev/null && dictating; then
+    echo "Waiting for the dictation under way to finish"
+    while pgrep -x VVin >/dev/null && dictating; do sleep 0.2; done
+fi
 if pkill -x VVin; then
     was_running=true
     while pgrep -x VVin >/dev/null; do sleep 0.1; done

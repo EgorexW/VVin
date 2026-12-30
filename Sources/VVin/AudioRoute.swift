@@ -24,7 +24,7 @@ enum AudioRoute {
         check()
     }
 
-    private static func defaultOutputDevice() -> AudioDeviceID {
+    static func defaultOutputDevice() -> AudioDeviceID {
         property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
     }
 

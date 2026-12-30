@@ -7,7 +7,7 @@ final class Muter {
     private var mutedDevice: AudioDeviceID?
 
     func mute() {
-        let device = defaultOutputDevice()
+        let device = AudioRoute.defaultOutputDevice()
         guard isMuted(device) == false else { return }
         if setMuted(true, device) { mutedDevice = device }
     }
@@ -16,14 +16,6 @@ final class Muter {
         guard let device = mutedDevice else { return }
         mutedDevice = nil
         _ = setMuted(false, device)
-    }
-
-    private func defaultOutputDevice() -> AudioDeviceID {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var device = AudioDeviceID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
-        return device
     }
 
     // Nil when the device has no mute switch (some HDMI and USB outputs).
@@ -66,7 +58,7 @@ final class Lowerer {
     func lower() -> (from: Float32, to: Float32)? {
         fade?.invalidate()
         if original == nil {
-            let device = Self.defaultOutputDevice()
+            let device = AudioRoute.defaultOutputDevice()
             guard let volume = Self.volume(device) else { return nil }
             original = (device, volume)
         }
@@ -114,13 +106,5 @@ final class Lowerer {
     private static func setVolume(_ device: AudioDeviceID, _ value: Float32) {
         var value = value
         _ = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
-    }
-
-    private static func defaultOutputDevice() -> AudioDeviceID {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var device = AudioDeviceID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
-        return device
     }
 }

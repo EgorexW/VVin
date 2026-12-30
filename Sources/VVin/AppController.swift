@@ -62,7 +62,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: #selector(cancelFromMenu), keyEquivalent: "\u{1b}")
     private let feedbackItem = NSMenuItem(title: "Feedback…", action: #selector(giveFeedback), keyEquivalent: "")
 
-
     private var microphoneAllowed: Bool { AVCaptureDevice.authorizationStatus(for: .audio) != .denied && AVCaptureDevice.authorizationStatus(for: .audio) != .restricted }
 
     // What needs the user's attention, most blocking first.
