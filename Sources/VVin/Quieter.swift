@@ -19,6 +19,7 @@ final class Quieter {
     private(set) var lastAction = "nothing yet"
     // What was playing when the dictation started, whatever the mode, so its effect on accuracy can be checked.
     private(set) var playing: String?
+    private(set) var output: AudioOutput?
 
     var mode: Mode {
         get {
@@ -33,6 +34,7 @@ final class Quieter {
         session += 1
         active = true
         playing = nil
+        output = lowerer.output
         let mode = mode
         lastAction = mode == .nothing ? "set to do nothing" : "nothing was playing"
         let current = session

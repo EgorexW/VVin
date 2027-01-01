@@ -19,6 +19,10 @@ enum History {
         let backgroundDB: Double?
         let speechDB: Double?
         let microphone: String?
+        // Added 2027-01-01.
+        let output: String?
+        let outputVolume: Float?
+        let whileDictating: String?
 
         var recordingURL: URL? {
             recording.map { History.recordings.appendingPathComponent($0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
@@ -66,7 +70,8 @@ enum History {
                 audioSeconds: Double(dictation.samples.count) / whisperFormat.sampleRate, transcriptionSeconds: dictation.transcriptionSeconds,
                 app: dictation.targetApp, recording: saved ? recording : nil,
                 playing: dictation.playing, confidence: dictation.result.confidence, unsureWords: dictation.result.unsureWords,
-                backgroundDB: levels?.backgroundDB, speechDB: levels?.speechDB, microphone: dictation.microphone
+                backgroundDB: levels?.backgroundDB, speechDB: levels?.speechDB, microphone: dictation.microphone,
+                output: dictation.output?.device, outputVolume: dictation.output?.volume, whileDictating: dictation.whileDictating
             )
             var line = try! encoder.encode(entry)
             line.append(0x0A)

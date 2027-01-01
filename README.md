@@ -4,7 +4,7 @@ Vibecoded Voice Ink: dictation for the Mac in English and Polish. You talk, and 
 
 ## Dictating
 
-Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out; it follows you if you move to another display. Then for a second it shows which app the text went into, or says nothing was heard. You can start the next dictation while the last one is still being written out; they are pasted in order. If the cursor is clearly not in a text field, nothing is pasted and the pill says so; the dictation is kept as a note instead.
+Tap the mic key (F5) to start and tap it again to stop, or hold it while you talk and let go when you're done. While VVin runs, the MacBook's mic key works as F5; quit VVin and it goes back to macOS dictation. A small waveform at the bottom of the screen moves while VVin listens, and a light sweeps across it while the text is being written out; it follows you if you move to another display. Then for a moment it shows which app the text went into, or says nothing was heard; click it then to leave feedback on that dictation. You can start the next dictation while the last one is still being written out; they are pasted in order. If the cursor is clearly not in a text field, nothing is pasted and the pill says so; the dictation is kept as a note instead.
 
 Holding ⇧ when you start or stop a dictation (or let go of the mic key, if you hold it) keeps that dictation as a note on purpose, which helps when you're reading something and want to jot down thoughts without switching windows each time. Notes pile up until you press ⌘⇧V in a text field, which pastes them all as separate paragraphs and starts over. ⌘⇧V always repeats what came last, so after an ordinary dictation it pastes that one while the notes keep waiting; the menu can paste either. They survive a restart, the pill mentions them whenever something else gets pasted while they wait, and the menu can discard them.
 
@@ -24,8 +24,8 @@ Under While Dictating in the menu you choose whether VVin pauses whatever is pla
 
 ## History and feedback
 
-The text of every dictation is kept, and its recording for 30 days, in `~/Library/Application Support/VVin/History`. The history imported from VoiceInk is there too.
+The text of every dictation is kept, together with which speaker or headphones were in use and how loud they were, and its recording for 30 days, in `~/Library/Application Support/VVin/History`. The history imported from VoiceInk is there too.
 
-Feedback in the menu lets you say whether the last dictation felt right or wrong, or leave a note about anything else, and it's saved along with the recording. VVin also records its own problems, such as high memory use or slow transcription, and puts a dot on its menu bar icon when one happens.
+Feedback in the menu lets you say whether the last dictation felt right or wrong, or leave a note about anything else, and it's saved along with the recording. Clicking the pill right after a dictation opens the same box with Felt Wrong already chosen, ready for a typed or dictated note; Return saves it and puts you back in the app you were in. VVin also records its own problems, such as high memory use or slow transcription, and puts a dot on its menu bar icon when one happens.
 
 VVin starts at login.

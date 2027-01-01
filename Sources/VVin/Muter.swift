@@ -54,6 +54,13 @@ final class Lowerer {
     private var original: (device: AudioDeviceID, volume: Float32)?
     private var fade: Timer?
 
+    // Read before lowering. While the last dictation's volume is still fading back up, that is the one it returns to.
+    var output: AudioOutput {
+        let device = AudioRoute.defaultOutputDevice()
+        let volume = original.flatMap { $0.device == device ? $0.volume : nil } ?? Self.volume(device)
+        return AudioOutput(device: AudioRoute.name(device), volume: volume)
+    }
+
     // Returns the volume before and during the dictation, or nil if this output's volume can't be set.
     func lower() -> (from: Float32, to: Float32)? {
         fade?.invalidate()

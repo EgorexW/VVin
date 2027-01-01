@@ -11,12 +11,21 @@ final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
     private let note = NSTextField()
     private let save = NSButton(title: "Save", target: nil, action: nil)
     private let hasDictation: Bool
+    private var previousApp: NSRunningApplication?
     private let onSave: (Feedback.Kind, String) -> Void
 
-    static func show(from anchor: NSView, quote: String?, onSave: @escaping (Feedback.Kind, String) -> Void) {
-        current?.popover.close()
+    static func show(from anchor: NSView, quote: String?, verdict: Feedback.Kind?, onSave: @escaping (Feedback.Kind, String) -> Void) {
+        let replaced = current
+        current = nil
+        replaced?.popover.close()
         let box = FeedbackPopover(quote: quote, onSave: onSave)
         current = box
+        if let verdict, let index = kinds.firstIndex(of: verdict) {
+            box.verdict.selectedSegment = index
+            box.updateSave()
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        box.previousApp = front == .current ? replaced?.previousApp : front
         NSApp.activate(ignoringOtherApps: true)
         box.popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         box.popover.contentViewController!.view.window?.makeFirstResponder(box.note)
@@ -102,6 +111,12 @@ final class FeedbackPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        if Self.current === self { Self.current = nil }
+        guard Self.current === self else { return }
+        Self.current = nil
+        // Otherwise VVin stays in front with no window, and the next dictation is pasted nowhere (2026-12-31). When
+        // the box closed because he clicked another app, that app is already in front.
+        guard NSApp.isActive, let previousApp else { return }
+        NSApp.yieldActivation(to: previousApp)
+        previousApp.activate()
     }
 }

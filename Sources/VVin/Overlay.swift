@@ -2,7 +2,7 @@ import AppKit
 
 // The small pill at the bottom of the screen: a mirrored live waveform while listening, a sweeping highlight while transcribing.
 final class Overlay {
-    private let panel: NSPanel
+    private var panel = Overlay.makePanel()
     private var isShown = false
     private var resultToken = 0
     private var follower: Timer?
@@ -11,8 +11,8 @@ final class Overlay {
     private let material = NSVisualEffectView()
     private static let waveWidth: CGFloat = 88
 
-    init() {
-        panel = NSPanel(contentRect: pill.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private static func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: waveWidth, height: 30), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -22,6 +22,10 @@ final class Overlay {
         // Panels hide when their app deactivates by default, and switching desktops can count as that; the pill
         // then slid away with the old desktop and was gone once the switch finished.
         panel.hidesOnDeactivate = false
+        return panel
+    }
+
+    init() {
         // The system's own HUD material, as used by the volume and brightness overlays.
         material.frame = pill.frame
         material.material = .hudWindow
@@ -35,8 +39,22 @@ final class Overlay {
         panel.contentView = material
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, isShown else { return }
+            if !panel.isOnActiveSpace { renewPanel() }
             panel.orderFrontRegardless()
         }
+    }
+
+    // macOS can tie a window meant for every desktop to just one, and ordering it front doesn't undo that: after his
+    // external monitor was unplugged the pill only showed on the first desktop (2027-01-01). A new window is on all
+    // of them again, so the pill gets one each time it appears and whenever it goes missing.
+    private func renewPanel() {
+        let old = panel
+        panel = Self.makePanel()
+        panel.setFrame(old.frame, display: false)
+        panel.alphaValue = isShown ? 1 : 0
+        panel.ignoresMouseEvents = old.ignoresMouseEvents
+        old.orderOut(nil)
+        panel.contentView = material
     }
 
     func show(_ mode: PillView.Mode) {
@@ -44,7 +62,8 @@ final class Overlay {
         resultToken += 1
         if mode != .result { resize(to: Self.waveWidth) }
         pill.mode = mode
-        if !isShown, !panel.isVisible { panel.alphaValue = 0 }
+        panel.ignoresMouseEvents = true
+        if !isShown, !panel.isVisible { renewPanel() }
         place()
         guard !isShown else { return }
         isShown = true
@@ -70,7 +89,11 @@ final class Overlay {
         let timer = Timer(timeInterval: 0.5, repeats: true) { [unowned self] _ in
             place()
             let visible = panel.occlusionState.contains(.visible) && panel.isOnActiveSpace
-            if !visible { panel.orderFrontRegardless() }
+            if !visible {
+                // Once per disappearance unless it's on the wrong desktop: a pill that is merely covered would flicker.
+                if wasVisible || !panel.isOnActiveSpace { renewPanel() }
+                panel.orderFrontRegardless()
+            }
             guard visible != wasVisible else { return }
             wasVisible = visible
             EventLog.write("pill \(visible ? "visible again" : "NOT visible") on \(panel.screen?.localizedName ?? "no display"), displays connected: \(NSScreen.screens.count)")
@@ -101,6 +124,7 @@ final class Overlay {
     private func hide() {
         resultToken += 1
         isShown = false
+        panel.ignoresMouseEvents = true
         follower?.invalidate()
         follower = nil
         fade(to: 0, duration: 0.2) { [self] in
@@ -136,14 +160,23 @@ final class Overlay {
 
     // A second's note of what happened to the dictation: the icon of the app the text was pasted into, or that
     // nothing was heard. Moving between windows while talking, he can't otherwise tell where the text went.
-    // `next` says what to show once the note has been up long enough.
-    func showResult(icon: NSImage?, text: String, seconds: TimeInterval, next: @escaping () -> PillView.Mode) {
+    // `next` says what to show once the note has been up long enough. With `onClick` the pill can be clicked, and it
+    // stays while the mouse is over it, up to ten seconds in case the mouse was just left there.
+    func showResult(icon: NSImage?, text: String, seconds: TimeInterval, onClick: (() -> Void)?, next: @escaping () -> PillView.Mode) {
         show(.result)
         pill.result = (icon, text)
+        pill.onClick = onClick
+        panel.ignoresMouseEvents = onClick == nil
         resize(to: pill.resultWidth)
-        let token = resultToken
+        expire(resultToken, after: seconds, latest: Date(timeIntervalSinceNow: 10), next: next)
+    }
+
+    private func expire(_ token: Int, after seconds: TimeInterval, latest: Date, next: @escaping () -> PillView.Mode) {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
             guard token == resultToken else { return }
+            if pill.onClick != nil, Date() < latest, panel.frame.contains(NSEvent.mouseLocation) {
+                return expire(token, after: 0.5, latest: latest, next: next)
+            }
             show(next())
         }
     }
@@ -154,8 +187,18 @@ final class PillView: NSView {
 
     var result: (icon: NSImage?, text: String) = (nil, "") { didSet { needsDisplay = true } }
 
+    var onClick: (() -> Void)? { didSet { needsDisplay = true } }
+
+    // VVin is never the app in front, and without this the first click would only bring it there.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if mode == .result { onClick?() }
+    }
+
     var mode = Mode.hidden {
         didSet {
+            if mode != .result { onClick = nil }
             history = Array(repeating: 0, count: history.count)
             timer?.invalidate()
             timer = nil
@@ -231,8 +274,14 @@ final class PillView: NSView {
         NSAttributedString(string: result.text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor])
     }
 
+    // Marks a pill that opens Feedback when clicked; the same symbol as Feedback… in the menu.
+    private static let feedbackSymbol = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Feedback")!
+        .withSymbolConfiguration(.init(pointSize: 12, weight: .medium).applying(.init(paletteColors: [.secondaryLabelColor])))!
+    private static let feedbackSpacing: CGFloat = 10
+
     private var resultContentWidth: CGFloat {
         (result.icon == nil ? 0 : Self.iconSide + Self.iconSpacing) + ceil(resultText.size().width)
+            + (onClick == nil ? 0 : Self.feedbackSpacing + Self.feedbackSymbol.size.width)
     }
 
     var resultWidth: CGFloat { max(88, resultContentWidth + 2 * Self.padding) }
@@ -247,5 +296,10 @@ final class PillView: NSView {
             x += iconWidth
         }
         text.draw(at: NSPoint(x: x, y: bounds.midY - text.size().height / 2))
+        if onClick != nil {
+            let symbol = Self.feedbackSymbol
+            x += ceil(text.size().width) + Self.feedbackSpacing
+            symbol.draw(in: NSRect(x: x, y: bounds.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height))
+        }
     }
 }

@@ -10,6 +10,7 @@ struct Dictation {
     let targetApp: String?
     let whileDictating: String
     let playing: String?
+    let output: AudioOutput?
     let microphone: String?
     var levels: AudioLevels? { AudioLevels(samples) }
 }
@@ -25,13 +26,13 @@ enum Feedback {
 
     static let folder = Paths.support.appendingPathComponent("Feedback")
 
-    static func ask(about dictation: Dictation?, from anchor: NSView) {
+    static func ask(about dictation: Dictation?, from anchor: NSView, verdict: Kind? = nil) {
         let quote: String? = switch dictation?.result.text {
         case nil: nil
         case "": "Last dictation pasted nothing."
         case let text?: "“\(text.prefix(300))”"
         }
-        FeedbackPopover.show(from: anchor, quote: quote) { kind, note in
+        FeedbackPopover.show(from: anchor, quote: quote, verdict: verdict) { kind, note in
             save(kind, note: note, dictation: dictation)
         }
     }

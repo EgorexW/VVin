@@ -1,6 +1,13 @@
 import CoreAudio
 import Foundation
 
+// Where sound was coming out and how loud when a dictation started, to learn how loud music gets at the microphone.
+struct AudioOutput {
+    let device: String
+    // The macOS volume slider, 0 to 1, before VVin changed it; nil when this output has none.
+    let volume: Float?
+}
+
 enum AudioRoute {
     // While a Bluetooth headset's microphone is open, the headset drops into its call mode and its output runs at
     // 16 kHz. It takes about two seconds after the microphone closes to come back, and music resumed before that
@@ -26,6 +33,14 @@ enum AudioRoute {
 
     static func defaultOutputDevice() -> AudioDeviceID {
         property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
+    }
+
+    static func name(_ device: AudioDeviceID) -> String {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr, let name else { return "unknown output" }
+        return name.takeRetainedValue() as String
     }
 
     private static func isBluetooth(_ device: AudioDeviceID) -> Bool {

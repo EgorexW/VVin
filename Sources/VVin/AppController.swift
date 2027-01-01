@@ -197,6 +197,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let targetApp = recordingTargetApp
         let whileDictating = quieter.lastAction
         let playing = quieter.playing
+        let output = quieter.output
         let microphone = recordingMicrophone
         let asNote = recordingAsNote
         let id = dictationID
@@ -206,7 +207,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let result = transcriber.transcribe(samples, recentLanguage: recentLanguage)
             let dictation = Dictation(
                 samples: samples, result: result, recordedAt: recordedAt, transcriptionSeconds: Date().timeIntervalSince(started),
-                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating, playing: playing, microphone: microphone
+                heldKey: heldKey, targetApp: targetApp, whileDictating: whileDictating, playing: playing, output: output, microphone: microphone
             )
             DispatchQueue.main.async { [unowned self] in
                 lastDictation = dictation
@@ -259,7 +260,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 lastDictation = Dictation(
                     samples: dictation.samples, result: fixed, recordedAt: dictation.recordedAt, transcriptionSeconds: dictation.transcriptionSeconds,
                     heldKey: dictation.heldKey, targetApp: dictation.targetApp, whileDictating: dictation.whileDictating, playing: dictation.playing,
-                    microphone: dictation.microphone
+                    output: dictation.output, microphone: dictation.microphone
                 )
                 let inNotes = Notes.replace(recordedAt: dictation.recordedAt, with: fixed.text)
                 guard state == .idle else { return }
@@ -278,7 +279,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showResult(icon: NSImage? = nil, text: String, seconds: TimeInterval = 1.1) {
-        overlay.showResult(icon: icon, text: text, seconds: seconds) { [unowned self] in pillAtRest }
+        // Clicking the pill opens Feedback, so it stays long enough to reach. Not over the next dictation's waveform,
+        // and not for a note dictated into the feedback box itself.
+        let clickable = state == .idle && NSWorkspace.shared.frontmostApplication != .current
+        overlay.showResult(icon: icon, text: text, seconds: clickable ? max(seconds, 2.5) : seconds, onClick: clickable ? { [unowned self] in
+            overlay.show(pillAtRest)
+            // Mostly used when something came out wrong, so that is chosen already.
+            Feedback.ask(about: lastDictation, from: statusItem.button!, verdict: .wrong)
+        } : nil) { [unowned self] in pillAtRest }
     }
 
     // ⌘Esc drops the dictation: while recording it stops listening, and earlier ones still being written out are
