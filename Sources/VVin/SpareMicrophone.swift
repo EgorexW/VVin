@@ -3,46 +3,24 @@ import AVFoundation
 import CoreAudio
 
 // While another app is in a call, macOS can hand AVAudioEngine pure zeros from the same microphone: two dictations
-// during a Discord call came out empty on 2027-01-01. So during a call the microphone is also recorded in other
-// ways, used only where the engine got nothing.
-final class SpareMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
-    enum Route: String, CaseIterable { case device = "Core Audio", session = "capture session" }
+// during a Discord call came out empty on 2027-01-01. Reading the device through Core Audio still works then, so
+// during a call it is recorded that way too, and used only where the engine got nothing.
+final class SpareMicrophone {
+    // Without the processing the engine applies, the MacBook's microphone is about 30 dB quieter (his voice at -56 dB
+    // instead of -27, 2027-01-01): too quiet to move the waveform. Other microphones come at their own level.
+    private static let builtInGain: Float = 32
 
-    let route: Route
-    private let onChunk: ([Float]) -> Void
     private let queue = DispatchQueue(label: "vvin.spare-microphone")
-    // Starting and stopping the session happen here in order, so a quick tap can't stop it before it has started.
-    private let control = DispatchQueue(label: "vvin.spare-microphone.control")
-    private var device = AudioDeviceID(0)
+    private let device = AudioRoute.defaultInputDevice()
     private var procedure: AudioDeviceIOProcID?
-    private var session: AVCaptureSession?
 
     // Chunks arrive on a background queue, as 16 kHz mono.
-    init?(_ route: Route, onChunk: @escaping ([Float]) -> Void) {
-        self.route = route
-        self.onChunk = onChunk
-        super.init()
-        guard route == .device ? openDevice() : openSession() else { return nil }
-    }
-
-    func close() {
-        if let procedure {
-            AudioDeviceStop(device, procedure)
-            AudioDeviceDestroyIOProcID(device, procedure)
-        }
-        procedure = nil
-        if let session { control.sync { session.stopRunning() } }
-        session = nil
-        // Waits for a chunk being handled, so none arrives after this.
-        queue.sync {}
-    }
-
-    private func openDevice() -> Bool {
-        device = AudioRoute.defaultInputDevice()
+    init?(onChunk: @escaping ([Float]) -> Void) {
         let rate = AudioRoute.sampleRate(device)
         guard rate > 0, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: format, to: whisperFormat) else { return false }
-        let status = AudioDeviceCreateIOProcIDWithBlock(&procedure, device, queue) { [unowned self] _, input, _, _, _ in
+              let converter = AVAudioConverter(from: format, to: whisperFormat) else { return nil }
+        let gain = AudioRoute.isBuiltIn(device) ? Self.builtInGain : 1
+        let status = AudioDeviceCreateIOProcIDWithBlock(&procedure, device, queue) { _, input, _, _, _ in
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             guard let first = buffers.first(where: { $0.mData != nil && $0.mNumberChannels > 0 }) else { return }
             // The MacBook's microphone has three channels; one is enough for speech.
@@ -51,41 +29,23 @@ final class SpareMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return }
             let source = first.mData!.assumingMemoryBound(to: Float.self)
             buffer.frameLength = AVAudioFrameCount(frames)
-            for i in 0..<frames { buffer.floatChannelData![0][i] = source[i * stride] }
+            for i in 0..<frames { buffer.floatChannelData![0][i] = min(max(source[i * stride] * gain, -1), 1) }
             onChunk(convert(buffer, with: converter))
         }
-        guard status == noErr, let procedure else { return false }
+        guard status == noErr, let procedure else { return nil }
         guard AudioDeviceStart(device, procedure) == noErr else {
             AudioDeviceDestroyIOProcID(device, procedure)
-            self.procedure = nil
-            return false
+            return nil
         }
-        return true
     }
 
-    private func openSession() -> Bool {
-        let session = AVCaptureSession()
-        let output = AVCaptureAudioDataOutput()
-        guard let microphone = AVCaptureDevice.default(for: .audio), let input = try? AVCaptureDeviceInput(device: microphone),
-              session.canAddInput(input), session.canAddOutput(output) else { return false }
-        output.audioSettings = [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: whisperFormat.sampleRate, AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
-        ]
-        output.setSampleBufferDelegate(self, queue: queue)
-        session.addInput(input)
-        session.addOutput(output)
-        self.session = session
-        // Takes a few hundred milliseconds, which would hold up the key and the pill.
-        control.async { session.startRunning() }
-        return true
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
-        var chunk = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
-        let status = chunk.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
-        if status == kCMBlockBufferNoErr { onChunk(chunk) }
+    func close() {
+        guard let procedure else { return }
+        AudioDeviceStop(device, procedure)
+        AudioDeviceDestroyIOProcID(device, procedure)
+        self.procedure = nil
+        // Waits for a chunk being handled, so none arrives after this.
+        queue.sync {}
     }
 
     // The name of another app recording right now, e.g. Discord in a call.

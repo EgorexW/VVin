@@ -22,11 +22,11 @@ final class Recorder {
     private var restarts = 0
     private var lastAudio = Date()
     private var watchdog: Timer?
-    private var spares: [SpareMicrophone] = []
-    private var spareSamples: [SpareMicrophone.Route: [Float]] = [:]
-    // Zeros received in a row, by the engine and by the spares.
+    private var spare: SpareMicrophone?
+    private var spareSamples: [Float] = []
+    // Zeros received in a row, by the engine and by the spare.
     private var engineZeros = 0
-    private var spareZeros: [SpareMicrophone.Route: Int] = [:]
+    private var spareZeros = 0
     private var otherApp: String?
     private var warnedOfSilence = false
     // Three seconds: Voice Isolation blanked up to 2.9 s at the start of his normal dictations.
@@ -38,48 +38,44 @@ final class Recorder {
         silencedSamples = Int(silencing * whisperFormat.sampleRate)
         lock.withLock {
             samples.removeAll(keepingCapacity: true)
-            spareSamples = [:]
-            spareZeros = [:]
+            spareSamples = []
+            spareZeros = 0
             engineZeros = 0
         }
         restarts = 0
         otherApp = nil
         warnedOfSilence = false
         try startEngine()
-        openSpares()
+        openSpare()
     }
 
-    private func openSpares() {
-        guard spares.isEmpty, let app = SpareMicrophone.otherAppRecording() else { return }
-        otherApp = app
-        spares = SpareMicrophone.Route.allCases.compactMap { route in
-            // Lined up with what the engine has so far, for a call that starts during the dictation.
-            lock.withLock {
-                let missing = samples.count - (spareSamples[route]?.count ?? 0)
-                if missing > 0 { spareSamples[route, default: []] += [Float](repeating: 0, count: missing) }
-            }
-            return SpareMicrophone(route) { [unowned self] chunk in
-                let showsLevel = lock.withLock {
-                    spareSamples[route, default: []] += chunk
-                    spareZeros[route] = chunk.contains { $0 != 0 } ? 0 : spareZeros[route, default: 0] + chunk.count
-                    // The waveform follows the first spare that hears something while the engine doesn't.
-                    return engineZeros > 8_000 && SpareMicrophone.Route.allCases.first { spareZeros[$0] == 0 } == route
-                }
-                if showsLevel { reportLevels(of: chunk) }
-            }
+    private func openSpare() {
+        guard spare == nil, let app = SpareMicrophone.otherAppRecording() else { return }
+        // Lined up with what the engine has so far, for a call that starts during the dictation.
+        lock.withLock {
+            let missing = samples.count - spareSamples.count
+            if missing > 0 { spareSamples += [Float](repeating: 0, count: missing) }
         }
-        EventLog.write("\(app) is using the microphone too, also recording through \(spares.map(\.route.rawValue).joined(separator: " and "))")
+        spare = SpareMicrophone { [unowned self] chunk in
+            let showsLevel = lock.withLock {
+                spareSamples += chunk
+                spareZeros = chunk.contains { $0 != 0 } ? 0 : spareZeros + chunk.count
+                return engineZeros > 8_000
+            }
+            if showsLevel { reportLevels(of: chunk) }
+        }
+        if otherApp == nil { EventLog.write("\(app) is using the microphone too, \(spare == nil ? "couldn't also record" : "also recording") through Core Audio") }
+        otherApp = app
     }
 
-    private func closeSpares() {
-        for spare in spares { spare.close() }
-        spares = []
+    private func closeSpare() {
+        spare?.close()
+        spare = nil
     }
 
     private func checkForSilence() {
         guard let otherApp, !warnedOfSilence else { return }
-        let silent = lock.withLock { engineZeros > Self.silentFor && !spares.contains { spareZeros[$0.route, default: 0] < Self.silentFor && !(spareSamples[$0.route]?.allSatisfy { $0 == 0 } ?? true) } }
-        guard silent else { return }
+        guard lock.withLock({ engineZeros > Self.silentFor && (spare == nil || spareZeros > Self.silentFor) }) else { return }
         warnedOfSilence = true
         EventLog.write("only silence from the microphone while \(otherApp) is using it")
         onSilence?(otherApp)
@@ -87,17 +83,12 @@ final class Recorder {
 
     func stop() -> [Float] {
         stopEngine()
-        closeSpares()
-        var (recorded, spare) = lock.withLock { (samples, spareSamples) }
+        closeSpare()
+        var (recorded, fromSpare) = lock.withLock { (samples, spareSamples) }
         if otherApp != nil {
-            let routes = SpareMicrophone.Route.allCases
-            EventLog.write("heard by engine \(Self.peak(recorded)), " + routes.map { "\($0.rawValue) \(Self.peak(spare[$0] ?? []))" }.joined(separator: ", "))
-            for route in routes {
-                guard let filled = SpareMicrophone.fill(recorded, from: spare[route] ?? []) else { continue }
-                EventLog.write("used the recording from \(route.rawValue)")
-                recorded = filled
-                break
-            }
+            let filled = SpareMicrophone.fill(recorded, from: fromSpare)
+            EventLog.write("heard by engine \(Self.peak(recorded)), Core Audio \(Self.peak(fromSpare))\(filled == nil ? "" : ", used Core Audio")")
+            recorded = filled ?? recorded
         }
         for i in 0..<min(silencedSamples, recorded.count) { recorded[i] = 0 }
         return recorded
@@ -121,7 +112,7 @@ final class Recorder {
                 samples.append(contentsOf: chunk)
                 lastAudio = Date()
                 engineZeros = chunk.contains { $0 != 0 } ? 0 : engineZeros + chunk.count
-                return engineZeros > 8_000 && spareZeros.values.contains(0)
+                return engineZeros > 8_000 && !spareSamples.isEmpty
             }
             if !spareShowsLevel { reportLevels(of: chunk) }
         }
@@ -134,7 +125,7 @@ final class Recorder {
         // Switching off Bluetooth headphones mid-dictation stopped the audio without any change notice, and the
         // rest of the dictation was lost. Audio that stops coming is treated as a device change too.
         let watchdog = Timer(timeInterval: 0.5, repeats: true) { [unowned self] _ in
-            openSpares()
+            openSpare()
             checkForSilence()
             guard Date().timeIntervalSince(lock.withLock { lastAudio }) > 2 else { return }
             EventLog.write("no audio for 2 s, reopening the microphone")
@@ -156,7 +147,7 @@ final class Recorder {
     private func restartEngine() {
         guard self.engine != nil else { return }
         stopEngine()
-        closeSpares()
+        closeSpare()
         // If every new engine set off another change, this would restart forever.
         restarts += 1
         guard restarts <= 5 else {
@@ -165,7 +156,7 @@ final class Recorder {
         }
         do {
             try startEngine()
-            openSpares()
+            openSpare()
             onDeviceChange?(nil)
         } catch {
             onDeviceChange?(error)

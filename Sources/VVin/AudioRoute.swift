@@ -67,6 +67,10 @@ enum AudioRoute {
         return name.takeRetainedValue() as String
     }
 
+    static func isBuiltIn(_ device: AudioDeviceID) -> Bool {
+        property(device, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBuiltIn
+    }
+
     private static func isBluetooth(_ device: AudioDeviceID) -> Bool {
         let transport = property(device, kAudioDevicePropertyTransportType, UInt32(0))
         return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
