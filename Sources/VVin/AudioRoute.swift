@@ -35,6 +35,30 @@ enum AudioRoute {
         property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
     }
 
+    static func defaultInputDevice() -> AudioDeviceID {
+        property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioDeviceID(0))
+    }
+
+    // Every process that has opened audio, as Core Audio objects.
+    static func audioProcesses() -> [AudioObjectID] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return [] }
+        return Array(processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    static func isRecording(_ process: AudioObjectID) -> Bool {
+        property(process, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0
+    }
+
+    static func pid(_ process: AudioObjectID) -> pid_t? {
+        let pid = property(process, kAudioProcessPropertyPID, pid_t(-1))
+        return pid > 0 ? pid : nil
+    }
+
     static func name(_ device: AudioDeviceID) -> String {
         var address = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var name: Unmanaged<CFString>?
@@ -48,7 +72,7 @@ enum AudioRoute {
         return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
-    private static func sampleRate(_ device: AudioDeviceID) -> Float64 {
+    static func sampleRate(_ device: AudioDeviceID) -> Float64 {
         property(device, kAudioDevicePropertyNominalSampleRate, Float64(0))
     }
 

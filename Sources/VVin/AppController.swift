@@ -91,6 +91,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 EventLog.write("audio devices changed, recording continued")
             }
         }
+        recorder.onSilence = { [unowned self] app in showResult(text: "Mic is silent, \(app) is using it", seconds: 4) }
         hotkeys.onDictationKey = { [unowned self] in dictationKey(isDown: $0, asNote: $1, at: $2) }
         hotkeys.onEscape = { [unowned self] in cancel() }
         hotkeys.onPasteLast = { [unowned self] in pasteLast() }
