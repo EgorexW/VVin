@@ -24,6 +24,7 @@ final class Recorder {
     private var watchdog: Timer?
     private var spare: SpareMicrophone?
     private var spareSamples: [Float] = []
+    private var spareForLevels: [Float] = []
     // Zeros received in a row, by the engine and by the spare.
     private var engineZeros = 0
     private var spareZeros = 0
@@ -39,6 +40,7 @@ final class Recorder {
         lock.withLock {
             samples.removeAll(keepingCapacity: true)
             spareSamples = []
+            spareForLevels = []
             spareZeros = 0
             engineZeros = 0
         }
@@ -57,12 +59,18 @@ final class Recorder {
             if missing > 0 { spareSamples += [Float](repeating: 0, count: missing) }
         }
         spare = SpareMicrophone { [unowned self] chunk in
-            let showsLevel = lock.withLock {
+            let forLevels: [Float] = lock.withLock {
                 spareSamples += chunk
                 spareZeros = chunk.contains { $0 != 0 } ? 0 : spareZeros + chunk.count
-                return engineZeros > 8_000
+                guard engineZeros > 8_000 else { return [] }
+                // Core Audio delivers about 10 ms at a time. A level for each of those made the waveform run several
+                // times too fast, so they are gathered into whole 50 ms levels.
+                spareForLevels += chunk
+                let whole = spareForLevels.count / Self.levelSamples * Self.levelSamples
+                defer { spareForLevels.removeFirst(whole) }
+                return Array(spareForLevels.prefix(whole))
             }
-            if showsLevel { reportLevels(of: chunk) }
+            reportLevels(of: forLevels)
         }
         if otherApp == nil { EventLog.write("\(app) is using the microphone too, \(spare == nil ? "couldn't also record" : "also recording") through Core Audio") }
         otherApp = app
@@ -184,8 +192,10 @@ final class Recorder {
 
     // Microphones deliver audio in blocks of up to a quarter second (Bluetooth headsets the longest), which made
     // the waveform lag. Each block is split into 50 ms levels, handed out at the pace they were spoken.
+    private static let levelSamples = Int(whisperFormat.sampleRate * 0.05)
+
     private func reportLevels(of chunk: [Float]) {
-        let slice = Int(whisperFormat.sampleRate * 0.05)
+        let slice = Self.levelSamples
         for (index, start) in stride(from: 0, to: chunk.count, by: slice).enumerated() {
             let part = chunk[start..<min(start + slice, chunk.count)]
             let rms = sqrt(part.reduce(0) { $0 + $1 * $1 } / Float(part.count))
